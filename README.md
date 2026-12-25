@@ -1,110 +1,124 @@
 # Honcho Memory for Antigravity
 
 > [!IMPORTANT]
-> This project still in early stages, so things might change, hopefully nothing will break when you update.
+> This project is in early development.
+> Commands and configuration keys may change between releases.
 
 ![Honcho Memory for Antigravity logo](assets/logo.svg)
 
 The `honcho` plugin adds persistent cross-session memory to Antigravity through Honcho.
-It loads your Honcho profile on `SessionStart` and syncs completed turns on `Stop`.
-The plugin exposes ten MCP tools and six `/honcho:*` commands for memory recall, conclusions, configuration, setup, and status.
+It loads your Honcho peer card on `SessionStart` and syncs completed turns on `Stop`.
+Ten MCP tools, six `/honcho:*` commands, and an `AGENTS.md` rule cover memory recall, conclusions, setup, configuration, and status.
 
 ## Requirements
 
-Install the Antigravity CLI, the Antigravity App, or an Antigravity IDE extension.
-Install Bun or Node 20 or newer.
+Install an Antigravity client and a JavaScript runtime first:
+
+- The Antigravity CLI, the Antigravity App, or the Antigravity IDE.
+- Bun, or Node.js 20 or newer.
 
 ## Install
 
-The `main` branch includes prebuilt `dist/` files, so you do not need to clone or build this repository.
+The `main` branch includes prebuilt `dist/` bundles, so you do not need to clone or build this repository.
 
-1. Run the Antigravity plugin installer from a terminal:
+1. Run the plugin installer from a terminal:
 
-```sh
-agy plugin install https://github.com/zaherg/agy-honcho
-```
+   ```sh
+   agy plugin install https://github.com/zaherg/agy-honcho
+   ```
 
-If you are inside an Antigravity CLI session, run `/plugin install https://github.com/zaherg/agy-honcho` instead.
-Antigravity installs the plugin into `~/.gemini/config/plugins/honcho`, where the Antigravity CLI, the Antigravity App, and the Antigravity IDE load it.
+   If you are inside an Antigravity CLI session, run `/plugin install https://github.com/zaherg/agy-honcho` instead.
+   Antigravity installs the plugin into `~/.gemini/config/plugins/honcho` for the Antigravity CLI, the Antigravity App, and the Antigravity IDE.
 
 2. Restart Antigravity.
 
-3. Run `/mcp` in the Antigravity CLI, or open **Plugins** in the Antigravity App, and verify that `honcho` is active.
+3. Verify that `honcho` is active.
+   In the Antigravity CLI, run `/mcp`.
+   In the Antigravity App or the Antigravity IDE, open **Plugins**.
 
 ## Connect to Honcho
 
-The `Stop` hook syncs completed turns to Honcho.
-Do not paste an API key into an Antigravity chat message.
+Do not paste an API key into an Antigravity chat message, because Antigravity writes chat transcripts to local disk and syncs completed turns to Honcho.
 
 The plugin reads global settings only from `hosts.agy` in `~/.honcho/config.json`.
 It ignores top-level keys and sibling host blocks such as `hosts.pi`.
-You can override those settings with a repo-local `.honcho/config.json` file or `HONCHO_*` environment variables.
+You can override global settings with a repo-local `.honcho/config.json` file or `HONCHO_*` environment variables.
 
 ### Configure Honcho in Antigravity
 
 1. Run `/honcho:setup` in Antigravity.
-
-If you use a self-hosted server, run `/honcho:setup self-hosted` instead.
-The `honcho_setup` tool writes `hosts.agy` in `~/.honcho/config.json` with `<YOUR_HONCHO_API_KEY>`.
-For a self-hosted server, it also writes `<YOUR_HONCHO_BASE_URL>`.
-Saved real credentials and identity fields stay unchanged.
+   If you use a self-hosted server, run `/honcho:setup self-hosted` instead.
+   The command writes `hosts.agy` in `~/.honcho/config.json` with `<YOUR_HONCHO_API_KEY>`, plus `<YOUR_HONCHO_BASE_URL>` for a self-hosted server.
+   Existing real credentials and identity fields stay unchanged.
 
 2. Open `~/.honcho/config.json` in a text editor.
 
 3. Replace `<YOUR_HONCHO_API_KEY>` with your Honcho API key.
-
-If you use a self-hosted server, also replace `<YOUR_HONCHO_BASE_URL>` with your server URL.
-If your self-hosted server disables authentication, delete the `apiKey` field.
+   If you use an authenticated self-hosted server, also replace `<YOUR_HONCHO_BASE_URL>` with your server URL.
+   If your self-hosted server disables authentication, replace `<YOUR_HONCHO_BASE_URL>` and delete the `apiKey` field.
 
 4. Save `~/.honcho/config.json`.
 
-5. Run `/honcho:status` in Antigravity to validate your configuration and verify live communication with Honcho.
+5. Run `/honcho:status` in Antigravity to validate your configuration and verify the connection to Honcho.
 
 ### Configure Honcho from a terminal
 
-Use the CLI for scripted setup or CI workflows.
-The CLI reads your API key from `HONCHO_API_KEY` or `--api-key-stdin` and rejects `--api-key`.
+Use the bundled CLI for scripted setup or CI workflows.
+The CLI reads your API key from `--api-key-stdin` or `HONCHO_API_KEY` and rejects `--api-key`.
 
-1. Export `HONCHO_API_KEY` and run `setup` from the installed plugin directory:
+1. Change to the installed plugin directory:
 
-```sh
-cd ~/.gemini/config/plugins/honcho
-export HONCHO_API_KEY="your-honcho-api-key"
-./scripts/run-js.sh ./dist/cli.js setup
-```
+   ```sh
+   cd ~/.gemini/config/plugins/honcho
+   ```
 
-2. Verify the connection:
+2. Read your API key silently and pipe it to `setup` so the key stays out of shell history and process arguments:
 
-```sh
-./scripts/run-js.sh ./dist/cli.js status
-```
+   ```sh
+   read -rs HONCHO_API_KEY
+   printf '%s\n' "$HONCHO_API_KEY" | ./scripts/run-js.sh ./dist/cli.js setup --api-key-stdin
+   unset HONCHO_API_KEY
+   ```
 
-For self-hosted server flags, read the [Honcho setup and migration guide](docs/setup.md).
+   If `HONCHO_API_KEY` is already set in your environment, run `./scripts/run-js.sh ./dist/cli.js setup` directly.
+
+3. Verify the connection:
+
+   ```sh
+   ./scripts/run-js.sh ./dist/cli.js status
+   ```
+
+For self-hosted server flags and manual hook migration, read [Set up and migrate Honcho Memory](docs/setup.md).
 
 ## Configuration keys
 
-Configuration resolves in this order from highest to lowest precedence:
+Settings resolve from highest to lowest precedence:
 
-1. `HONCHO_*` environment variables (`HONCHO_API_KEY`, `HONCHO_BASE_URL`, `HONCHO_URL`, `HONCHO_WORKSPACE`, `HONCHO_PEER_NAME`, `HONCHO_AI_PEER`, and `HONCHO_SESSION_STRATEGY`).
-2. Repository-local `.honcho/config.json`.
-3. Global `~/.honcho/config.json` (or the path set in `HONCHO_CONFIG_PATH`) under `hosts.agy`.
+1. `HONCHO_*` environment variables: `HONCHO_API_KEY`, `HONCHO_BASE_URL`, `HONCHO_URL`, `HONCHO_WORKSPACE`, `HONCHO_PEER_NAME`, `HONCHO_AI_PEER`, and `HONCHO_SESSION_STRATEGY`.
+2. Repo-local `.honcho/config.json`.
+3. Global `~/.honcho/config.json`, or the path in `HONCHO_CONFIG_PATH`, under `hosts.agy`.
 4. Built-in defaults.
 
 ### Global `hosts.agy` keys
 
 Global settings live under `hosts.agy` in `~/.honcho/config.json`.
-`agy-honcho` ignores top-level keys and sibling blocks such as `hosts.pi`.
-Legacy or removed keys (such as `enabled`, `saveMessages`, and `dashboardUrl`) emit an `ignored-host-key` warning, and other unrecognized keys are ignored.
+Unrecognized keys under `hosts.agy` are ignored.
 
-| Key | Type | Default | Purpose |
-| :--- | :--- | :--- | :--- |
-| `apiKey` | `string` | Unset | API key for Honcho Cloud or an authenticated self-hosted server. Omit for a self-hosted server with authentication disabled. |
-| `peerName` | `string` | OS username or `"user"` | Human peer ID using `[a-zA-Z0-9_-]`, up to 512 characters. |
-| `workspace` | `string` | `"agy"` | Honcho workspace ID using `[a-zA-Z0-9_-]`, up to 512 characters. |
-| `aiPeer` | `string` | `"agy"` | Assistant peer ID using `[a-zA-Z0-9_-]`, up to 512 characters. |
-| `baseUrl` | `string` | `"https://api.honcho.dev"` | Self-hosted Honcho API origin URL. Omit for Honcho Cloud. |
-| `sessionStrategy` | `string` | `"per-chat"` | Sets session grouping to `"per-chat"`, `"per-repo"`, or `"per-directory"`. Invalid values report an `invalid-session-strategy` error. |
-| `schemaVersion` | `number` | `2` | Written automatically when the plugin saves `hosts.agy`. |
+`hosts.agy` supports these keys:
+
+- `apiKey` is an optional `string` that sets the API key for Honcho Cloud or an authenticated self-hosted server.
+  Omit `apiKey` when a self-hosted server disables authentication.
+- `peerName` is a `string` that defaults to your OS username or `"user"`.
+  It sets the human peer ID using `[a-zA-Z0-9_-]`, up to 512 characters.
+- `workspace` is a `string` that defaults to `"agy"`.
+  It sets the Honcho workspace ID using `[a-zA-Z0-9_-]`, up to 512 characters.
+- `aiPeer` is a `string` that defaults to `"agy"`.
+  It sets the assistant peer ID using `[a-zA-Z0-9_-]`, up to 512 characters.
+- `baseUrl` is a `string` that defaults to `"https://api.honcho.dev"`.
+  It sets a self-hosted Honcho API origin URL, and you can omit it for Honcho Cloud.
+- `sessionStrategy` is a `string` that defaults to `"per-chat"`.
+  Accepted values are `"per-chat"`, `"per-repo"`, and `"per-directory"`.
+- `schemaVersion` is a `number` set to `2` automatically when the plugin saves `hosts.agy`.
 
 Example global configuration:
 
@@ -127,21 +141,27 @@ Example global configuration:
 Create a `.honcho/config.json` file in a repository to override settings for that project.
 Keys inside `hosts.agy` in the local file override top-level keys in the same file.
 The plugin strips `baseUrl`, `apiKey`, and `dashboardUrl` when `.honcho/config.json` is tracked in Git, symlinked, or owned by another user.
-When a trusted local `baseUrl` points to a different server than your global server, the plugin never sends `HONCHO_API_KEY` or global `hosts.agy.apiKey` to that server.
+When an untracked local `baseUrl` points to a different server than your global server, the plugin does not send global credentials to that server.
 
-| Key | Type | Default | Purpose |
-| :--- | :--- | :--- | :--- |
-| `enabled` | `boolean` | `true` | Turns hooks and MCP network tools on or off for the repository. |
-| `saveMessages` | `boolean` | `true` | Turns `Stop` turn syncing on or off for the repository. |
-| `workspace` | `string` | Global value | Overrides the Honcho workspace ID for the repository. |
-| `peerName` | `string` | Global value | Overrides the human peer ID for the repository. |
-| `aiPeer` | `string` | Global value | Overrides the assistant peer ID for the repository. |
-| `sessionStrategy` | `string` | Global value | Sets session grouping to `"per-chat"`, `"per-repo"`, or `"per-directory"`. |
-| `sessionName` | `string` | Unset | Overrides the Honcho session ID with an explicit sanitized name. |
-| `splitSubmodules` | `boolean` | `true` when `sessionStrategy` is `"per-repo"`, otherwise `false` | Gives nested Git repositories inside the project their own repository scope. |
-| `baseUrl` | `string` | Global value | Untracked local file only. Overrides the Honcho API origin URL. |
-| `apiKey` | `string` | Global value | Untracked local file only. Overrides the API key. |
-| `dashboardUrl` | `string` | Cloud or `baseUrl` | Untracked local file only. Overrides the dashboard URL and expands `{workspace}` and `{session}` placeholders. |
+Repo-local `.honcho/config.json` supports these keys:
+
+- `enabled` is a `boolean` that defaults to `true`.
+  Set it to `false` to turn off hooks and MCP network tools for the repository.
+- `saveMessages` is a `boolean` that defaults to `true`.
+  Set it to `false` to turn off `Stop` turn syncing for the repository.
+- `workspace` is an optional `string` that overrides the Honcho workspace ID for the repository.
+- `peerName` is an optional `string` that overrides the human peer ID for the repository.
+- `aiPeer` is an optional `string` that overrides the assistant peer ID for the repository.
+- `sessionStrategy` is an optional `string` that overrides session grouping with `"per-chat"`, `"per-repo"`, or `"per-directory"`.
+- `sessionName` is an optional `string` that overrides the Honcho session ID with an explicit sanitized name.
+- `splitSubmodules` is a `boolean` that defaults to `true` when `sessionStrategy` is `"per-repo"`, and `false` otherwise.
+  It gives nested Git repositories inside the project their own repository scope.
+- `baseUrl` is an optional `string` accepted only in an untracked local file.
+  It overrides the Honcho API origin URL.
+- `apiKey` is an optional `string` accepted only in an untracked local file.
+  It overrides the Honcho API key.
+- `dashboardUrl` is an optional `string` accepted only in an untracked local file.
+  It overrides the dashboard URL and expands `{workspace}` and `{session}` placeholders.
 
 Example tracked repository configuration:
 
@@ -154,7 +174,7 @@ Example tracked repository configuration:
 }
 ```
 
-Read the [Honcho plugin reference](docs/reference.md) for all environment variables and validation rules.
+Read [Honcho Memory reference](docs/reference.md) for all environment variables and validation rules.
 
 ## Run Honcho commands
 
@@ -167,7 +187,7 @@ Antigravity exposes the six plugin skills as `/honcho:*` commands:
 - `/honcho:insights` turns repeated memory patterns into rule and skill proposals.
 - `/honcho:interview` runs a preference interview one question at a time.
 
-If updated commands do not appear in an open Antigravity session, run `/skills reload` or restart Antigravity.
+If updated commands do not appear in an open session, run `/skills reload` or restart Antigravity.
 
 ## Update or uninstall
 
@@ -177,7 +197,8 @@ Run the install command again to update the plugin:
 agy plugin install https://github.com/zaherg/agy-honcho
 ```
 
-Restart Antigravity after you update the plugin, or run `/skills reload` when only skills changed.
+If only skills changed, run `/skills reload` in an open session.
+After other updates, restart Antigravity.
 
 Run `uninstall` to remove the plugin:
 
@@ -192,38 +213,37 @@ Source builds require the Bun version pinned in `.bun-version`.
 
 1. Install dependencies and build `dist/`:
 
-```sh
-bun install
-bun run build
-```
+   ```sh
+   bun install
+   bun run build
+   ```
 
-2. Run the typecheck, tests, and plugin validator:
+2. Run the typecheck, tests, and strict plugin validator:
 
-```sh
-bun run typecheck
-bun test
-agy plugin validate . --strict --json
-```
+   ```sh
+   bun run typecheck
+   bun test
+   agy plugin validate . --strict --json
+   ```
 
 3. Install your local checkout:
 
-```sh
-agy plugin install .
-```
+   ```sh
+   agy plugin install .
+   ```
 
-If you want to copy files into `~/.gemini/config/plugins/honcho` without calling the plugin CLI, run `./scripts/install-local.sh` instead.
+   To copy files directly into `~/.gemini/config/plugins/honcho` without calling `agy`, run `./scripts/install-local.sh` instead.
 
-CI fails if `dist/` does not match the build output.
+CI fails when `dist/` does not match the build output.
 Commit updated `dist/` files with your source changes.
-Read the [Honcho setup and migration guide](docs/setup.md) for dry-run and local install options.
 
 ## Documentation
 
-Read these guides for setup workflows, reference tables, and architecture details:
+Read these guides for setup workflows, reference details, and architecture:
 
-- [Honcho setup and migration guide](docs/setup.md) covers self-hosted servers, repo-local `.honcho/config.json` overrides, transcript import, and hook migration.
-- [Honcho plugin reference](docs/reference.md) lists manifests, configuration fields, environment variables, MCP tool schemas, CLI flags, file paths, and exit codes.
-- [Honcho architecture explanation](docs/architecture.md) explains lifecycle data flow, security boundaries, and design decisions.
+- [Set up and migrate Honcho Memory](docs/setup.md) covers self-hosted servers, repo-local `.honcho/config.json` overrides, local builds, transcript imports, and manual hook migration.
+- [Honcho Memory reference](docs/reference.md) lists manifests, rules, skills, configuration fields, environment variables, MCP tool schemas, CLI flags, state paths, and exit codes.
+- [Honcho Memory architecture](docs/architecture.md) explains lifecycle data flow, security boundaries, Antigravity plugin contract rules, and sibling plugin differences.
 
 ## License
 

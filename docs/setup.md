@@ -1,183 +1,206 @@
-# How to set up and manage Honcho Memory
-
-Follow these procedures to configure `agy-honcho`, install it for Antigravity, override settings per repository, import past transcripts, and retire manual `honcho-memory` hooks.
+# Set up and migrate Honcho Memory
 
 ## Install the plugin
 
-Install the plugin directly from GitHub without cloning or building the repository.
-The `main` branch ships prebuilt `dist/` bundles that Antigravity installs into `~/.gemini/config/plugins/honcho` and syncs across the CLI, Desktop App, and IDE.
+1. Install the plugin from a terminal:
 
-1. Install from your shell:
+   ```sh
+   agy plugin install https://github.com/zaherg/agy-honcho
+   ```
 
-```sh
-agy plugin install https://github.com/zaherg/agy-honcho
-```
+   If you are inside an Antigravity CLI session, run `/plugin install https://github.com/zaherg/agy-honcho` instead.
 
-Inside an interactive `agy` session, you can run `/plugin install https://github.com/zaherg/agy-honcho` instead.
+2. Restart Antigravity.
 
-2. Restart Antigravity and run `/mcp` in `agy`, or open **Plugins**, to confirm `honcho` is active.
+3. Verify that `honcho` is active.
+   In the Antigravity CLI, run `/mcp`.
+   In the Antigravity App or the Antigravity IDE, open **Plugins**.
 
 ## Configure Honcho Cloud
 
-You can scaffold `~/.honcho/config.json` from inside Antigravity with `/honcho:setup` or configure an API key directly from your terminal.
+Configure `~/.honcho/config.json` either with placeholders inside Antigravity or from a terminal.
+Do not paste a raw API key into an Antigravity chat message.
 
-### Placeholder setup inside Antigravity
+### Create placeholder settings inside Antigravity
 
 1. Run `/honcho:setup` in Antigravity.
-   For a self-hosted server, ask for self-hosted setup so `honcho_setup` writes `<YOUR_HONCHO_BASE_URL>` as well.
-2. Open `~/.honcho/config.json` and replace `<YOUR_HONCHO_API_KEY>` under `hosts.agy` with your Honcho API key.
-   For a self-hosted server, also replace `<YOUR_HONCHO_BASE_URL>` with your server URL, and delete `apiKey` if authentication is disabled.
-   Existing real `apiKey` and `baseUrl` values are preserved if present.
-3. Run `/honcho:status` in Antigravity to validate the config and verify live connectivity with a read-only probe.
+   If you use a self-hosted server, run `/honcho:setup self-hosted` instead so `honcho_setup` writes `<YOUR_HONCHO_BASE_URL>` as well.
+   Existing real `apiKey`, `baseUrl`, `workspace`, `peerName`, `aiPeer`, and `sessionStrategy` values stay unchanged.
 
-### API key setup from terminal
+2. Open `~/.honcho/config.json` in a text editor and replace `<YOUR_HONCHO_API_KEY>` under `hosts.agy` with your Honcho API key.
+   If you use an authenticated self-hosted server, also replace `<YOUR_HONCHO_BASE_URL>` with your server URL.
+   If your self-hosted server disables authentication, replace `<YOUR_HONCHO_BASE_URL>` and delete `apiKey`.
 
-Export your API key in a terminal instead of pasting it into chat, then run `setup` from the plugin directory.
+3. Save `~/.honcho/config.json`.
 
-1. Change into the `agy-honcho` repository or installed plugin directory (`~/.gemini/config/plugins/honcho`).
-2. Set `HONCHO_API_KEY` in your shell, or pipe the key directly over standard input so it stays out of process arguments and shell history:
+4. Run `/honcho:status` in Antigravity to validate the configuration and run a read-only connection check.
 
-```sh
-printf '%s\n' "$HONCHO_API_KEY" | ./scripts/run-js.sh ./dist/cli.js setup --api-key-stdin --workspace agy --peer your-name
-```
+### Save an API key from a terminal
 
-3. Verify the connection and peer setup with a read-only probe:
+1. Change into `~/.gemini/config/plugins/honcho` or your local `agy-honcho` checkout:
 
-```sh
-./scripts/run-js.sh ./dist/cli.js status
-```
+   ```sh
+   cd ~/.gemini/config/plugins/honcho
+   ```
 
-Running `./scripts/run-js.sh ./dist/cli.js setup` without `--base-url`, `--api-key-stdin`, or `HONCHO_API_KEY` writes placeholder values to `~/.honcho/config.json` (pass `--self-hosted` to also include `<YOUR_HONCHO_BASE_URL>`).
-The command writes only `hosts.agy` inside `~/.honcho/config.json` and leaves sibling host entries intact.
+2. Read your API key silently and pipe it over standard input so the key stays out of shell history and process arguments:
+
+   ```sh
+   read -rs HONCHO_API_KEY
+   printf '%s\n' "$HONCHO_API_KEY" | ./scripts/run-js.sh ./dist/cli.js setup --api-key-stdin --workspace agy --peer your-name
+   unset HONCHO_API_KEY
+   ```
+
+   If `HONCHO_API_KEY` is already exported in your environment and `hosts.agy` does not point to a self-hosted `baseUrl`, omit `--api-key-stdin` and run `./scripts/run-js.sh ./dist/cli.js setup --workspace agy --peer your-name`.
+   If you run `setup` without `--base-url`, `--api-key-stdin`, or `HONCHO_API_KEY`, the CLI writes placeholder values to `hosts.agy` without modifying sibling host blocks.
+
+3. Verify the connection and peer configuration:
+
+   ```sh
+   ./scripts/run-js.sh ./dist/cli.js status
+   ```
 
 ## Configure a self-hosted Honcho server
 
-You can point `agy-honcho` at a self-hosted Honcho v3 endpoint with or without API key authentication.
+Point `agy-honcho` at a self-hosted Honcho v3 server with or without API key authentication.
 
 ### Self-hosted server with authentication
 
-1. Pass `--base-url` together with `HONCHO_API_KEY` or `--api-key-stdin`:
+1. Change into `~/.gemini/config/plugins/honcho` and pass `--base-url` with `--api-key-stdin`:
 
-```sh
-printf '%s\n' "$HONCHO_API_KEY" | ./scripts/run-js.sh ./dist/cli.js setup --base-url https://honcho.example.com --api-key-stdin --workspace coding --peer your-name
-```
+   ```sh
+   cd ~/.gemini/config/plugins/honcho
+   read -rs HONCHO_API_KEY
+   printf '%s\n' "$HONCHO_API_KEY" | ./scripts/run-js.sh ./dist/cli.js setup --base-url https://honcho.example.com --api-key-stdin --workspace coding --peer your-name
+   unset HONCHO_API_KEY
+   ```
 
-2. Run `./scripts/run-js.sh ./dist/cli.js status` to confirm connectivity and queue status.
+2. Run `./scripts/run-js.sh ./dist/cli.js status` to verify connectivity and queue status.
 
 ### Self-hosted server without authentication
 
-When your server runs with authentication disabled (`AUTH_USE_AUTH=false`), omit `HONCHO_API_KEY` and `--api-key-stdin`.
+Use these steps when your server runs with `AUTH_USE_AUTH=false`.
 
-1. Run `setup` with `--base-url`:
+1. Omit `HONCHO_API_KEY` and `--api-key-stdin`, and run `setup` with `--base-url`.
+   If the server is offline while you write `~/.honcho/config.json`, append `--no-verify` to this command:
 
-```sh
-./scripts/run-js.sh ./dist/cli.js setup --base-url http://localhost:8000 --workspace coding --peer your-name
-```
+   ```sh
+   cd ~/.gemini/config/plugins/honcho
+   ./scripts/run-js.sh ./dist/cli.js setup --base-url http://localhost:8000 --workspace coding --peer your-name
+   ```
 
-2. Add `--no-verify` if the server is offline while you write `~/.honcho/config.json`.
-3. Run `./scripts/run-js.sh ./dist/cli.js status` once the server starts.
+2. Once the server is running, verify connectivity:
 
-## Build, validate, and install locally
+   ```sh
+   ./scripts/run-js.sh ./dist/cli.js status
+   ```
 
-The `main` branch tracks prebuilt `dist/` bundles verified in CI with the Bun version pinned in `.bun-version`.
-Use these steps when building and testing local source changes from a checkout before installing into Antigravity's global plugin directory (`~/.gemini/config/plugins/honcho`).
+## Build, validate, and install from source
 
-1. Install dependencies and build the output bundles under `dist/`:
+Source builds require the Bun version pinned in `.bun-version`.
 
-```sh
-bun install
-bun run build
-```
+1. Install dependencies and build the bundles under `dist/`:
 
-2. Validate the plugin structure with strict checks:
+   ```sh
+   bun install
+   bun run build
+   ```
 
-```sh
-agy plugin validate . --strict --json
-```
+2. Run typechecks, unit tests, and strict plugin validation:
 
-3. Preview the files that `./scripts/install-local.sh` will copy:
+   ```sh
+   bun run typecheck
+   bun test
+   agy plugin validate . --strict --json
+   ```
 
-```sh
-./scripts/install-local.sh --dry-run
-```
+3. Install the local checkout with the Antigravity CLI:
 
-4. Install the plugin into `~/.gemini/config/plugins/honcho` (or override the target directory with `AGY_PLUGINS_DIR`):
+   ```sh
+   agy plugin install .
+   ```
 
-```sh
-./scripts/install-local.sh
-```
+   To preview and copy files directly into `~/.gemini/config/plugins/honcho` without calling `agy`, run `./scripts/install-local.sh --dry-run` and then `./scripts/install-local.sh`.
+   Set `AGY_PLUGINS_DIR` to override the target plugins directory.
 
-5. Restart your Antigravity session and run `/mcp` in `agy` or open the **Plugins** view to confirm the `honcho` plugin and MCP server are active.
+4. Restart Antigravity.
+
+5. Run `/mcp` in the Antigravity CLI, or open **Plugins** in the Antigravity App or the Antigravity IDE, to confirm that `honcho` is active.
 
 ## Configure a repository with `.honcho/config.json`
 
-Create a `.honcho/config.json` file in a repository root to share non-sensitive settings such as `workspace`, `sessionStrategy`, `sessionName`, `splitSubmodules`, `enabled`, or `saveMessages`.
-Fields inside `hosts.agy` override top-level fields in the same local file.
+1. Create `.honcho/config.json` in the repository root to share non-sensitive project settings:
 
-```json
-{
-	"workspace": "my-team-workspace",
-	"sessionStrategy": "per-repo",
-	"splitSubmodules": true,
-	"saveMessages": true
-}
-```
+   ```json
+   {
+   	"workspace": "my-team-workspace",
+   	"sessionStrategy": "per-repo",
+   	"splitSubmodules": true,
+   	"saveMessages": true
+   }
+   ```
 
-Do not put `baseUrl`, `apiKey`, or `dashboardUrl` inside a Git-tracked or symlinked `.honcho/config.json`.
-For security reasons described in the [architecture explanation](architecture.md), `agy-honcho` ignores routing overrides from tracked files, symlinks, and files not owned by your user account.
-When a trusted repo-local `.honcho/config.json` switches `baseUrl` to a different server than your global server, `agy-honcho` never sends `HONCHO_API_KEY` or global `hosts.agy` credentials to that server.
-Supply a repo-local `apiKey` in that untracked file if the alternate server requires authentication.
-Alternatively, export `HONCHO_BASE_URL` and `HONCHO_API_KEY` in your shell environment.
+   Keys under `hosts.agy` in `.honcho/config.json` override top-level keys in the same file.
+
+2. Keep `baseUrl`, `apiKey`, and `dashboardUrl` out of Git-tracked or symlinked `.honcho/config.json` files.
+   The plugin strips those three keys from tracked files, symlinks, and files owned by another user.
+   If an untracked `.honcho/config.json` sets `baseUrl` to a different server, set `apiKey` in that file as well.
+   Alternatively, export `HONCHO_BASE_URL` and `HONCHO_API_KEY` in your shell.
+
+Read [Honcho Memory reference](reference.md) for all repo-local fields and [Honcho Memory architecture](architecture.md) for the `routingRefused` security rules.
 
 ## Import past Antigravity transcripts
 
-Backfill existing transcripts from `~/.gemini/antigravity-cli/brain`, `~/.gemini/antigravity/brain`, and `~/.gemini/antigravity-ide/brain` after previewing the import plan.
+Backfill transcripts from `~/.gemini/antigravity-cli/brain`, `~/.gemini/antigravity/brain`, and `~/.gemini/antigravity-ide/brain`.
 
-1. Run a dry run first from your active workspace directory to see how many conversations will be imported or skipped:
+1. Run a dry run from your active workspace directory to see how many conversations will be imported or skipped:
 
-```sh
-~/.gemini/config/plugins/honcho/scripts/run-js.sh ~/.gemini/config/plugins/honcho/dist/cli.js import --dry-run
-```
+   ```sh
+   ~/.gemini/config/plugins/honcho/scripts/run-js.sh ~/.gemini/config/plugins/honcho/dist/cli.js import --dry-run
+   ```
 
-2. Cap the cross-project preview batch size with `--limit <n>`, or pass `--source <dir>` to scan a single folder:
+2. Optionally cap the batch size with `--limit <n>` or scan a single folder with `--source <dir>`.
+   Before you pass `--source <dir>`, check your active `sessionStrategy`.
+   When `sessionStrategy` is `"per-repo"` or `"per-directory"`, `--source <dir>` maps all transcripts under `<dir>` into the current workspace session.
+   Omit `--source` for cross-project imports so each conversation stays isolated by conversation ID unless repo-local `.honcho/config.json` sets `sessionName`.
 
-```sh
-~/.gemini/config/plugins/honcho/scripts/run-js.sh ~/.gemini/config/plugins/honcho/dist/cli.js import --dry-run --limit 10
-```
+   ```sh
+   ~/.gemini/config/plugins/honcho/scripts/run-js.sh ~/.gemini/config/plugins/honcho/dist/cli.js import --dry-run --limit 10
+   ```
 
-Passing `--source <dir>` from a workspace whose config sets `sessionStrategy` to `"per-repo"` or `"per-directory"` maps all transcripts under `<dir>` into that workspace's session.
-Keep the default scan without `--source` for cross-project imports so each conversation stays isolated by conversation ID (unless repo-local `.honcho/config.json` sets `sessionName`).
+3. After you check the preview counts, run the live import with the same `--limit` or `--source` flags:
 
-3. Run the import without `--dry-run` after checking the preview counts:
+   ```sh
+   ~/.gemini/config/plugins/honcho/scripts/run-js.sh ~/.gemini/config/plugins/honcho/dist/cli.js import
+   ```
 
-```sh
-~/.gemini/config/plugins/honcho/scripts/run-js.sh ~/.gemini/config/plugins/honcho/dist/cli.js import
-```
-
-Repeated runs check `import-manifest.json` and skip unchanged transcripts without duplicating messages.
+   Repeated runs check `import-manifest.json` and skip unchanged transcripts.
 
 ## Migrate away from a manual `honcho-memory` hook
 
-If you previously wired a manual `honcho-memory` hook into `~/.gemini/config/hooks.json`, disable or remove that hook before relying on `agy-honcho` so `SessionStart` and `Stop` do not run twice.
+If `~/.gemini/config/hooks.json` still contains a manual `honcho-memory` hook, remove or disable it so `SessionStart` and `Stop` do not run twice.
 
-1. Run `doctor` from `~/.gemini/config/plugins/honcho` to detect whether a manual `honcho-memory` hook is present:
+1. Run `doctor` from `~/.gemini/config/plugins/honcho` to check for a manual `honcho-memory` hook:
 
-```sh
-./scripts/run-js.sh ./dist/cli.js doctor
-```
+   ```sh
+   cd ~/.gemini/config/plugins/honcho
+   ./scripts/run-js.sh ./dist/cli.js doctor
+   ```
 
-2. Back up your global Antigravity hooks file before editing it:
+2. Back up `~/.gemini/config/hooks.json` before you edit it:
 
-```sh
-cp ~/.gemini/config/hooks.json ~/.gemini/config/hooks.json.bak
-```
+   ```sh
+   cp ~/.gemini/config/hooks.json ~/.gemini/config/hooks.json.bak
+   ```
 
-3. Open `~/.gemini/config/hooks.json` and either delete the `honcho-memory` block or set `"enabled": false` on it.
+3. Open `~/.gemini/config/hooks.json` and delete the `honcho-memory` entry, or set `"enabled": false` on that entry.
+
 4. Keep your existing `~/.honcho/config.json` file.
-   `agy-honcho` isolates its settings under `hosts.agy` without modifying sibling host blocks or top-level keys, and `setup` only suggests an existing sibling `peerName` when `hosts.agy.peerName` is unset.
-5. Run `doctor` and `status` again to verify that no duplicate hook warning remains and that `agy-honcho` connects cleanly:
+   The plugin stores its settings under `hosts.agy` and leaves top-level keys and sibling host blocks untouched.
 
-```sh
-./scripts/run-js.sh ./dist/cli.js doctor
-./scripts/run-js.sh ./dist/cli.js status
-```
+5. Run `doctor` and `status` again to confirm that the duplicate hook warning is gone and the connection succeeds:
+
+   ```sh
+   ./scripts/run-js.sh ./dist/cli.js doctor
+   ./scripts/run-js.sh ./dist/cli.js status
+   ```
