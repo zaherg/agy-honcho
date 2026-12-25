@@ -1,5 +1,8 @@
 # Honcho Memory for Antigravity
 
+> [!IMPORTANT]
+> This project still in early stages, so things might change, hopefully nothing will break when you update.
+
 ![Honcho Memory for Antigravity logo](assets/logo.svg)
 
 The `honcho` plugin adds persistent cross-session memory to Antigravity through Honcho.
@@ -165,13 +168,6 @@ Antigravity exposes the six plugin skills as `/honcho:*` commands:
 - `/honcho:interview` runs a preference interview one question at a time.
 
 If updated commands do not appear in an open Antigravity session, run `/skills reload` or restart Antigravity.
-
-## Remove legacy manual hooks and skills
-
-If `~/.gemini/config/hooks.json` has a manual `honcho-memory` hook, disable or delete that entry before you use this plugin.
-If you installed a manual `honcho-memory` skill under `~/.agents/skills/` or `~/.gemini/config/skills/`, disable or remove it too.
-If both hooks stay active, Antigravity injects duplicate startup context and uploads duplicate turns.
-Read the [Honcho setup and migration guide](docs/setup.md) for migration steps.
 
 ## Update or uninstall
 
