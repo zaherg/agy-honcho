@@ -14,10 +14,29 @@ const SENTINEL_RE = /^\s*<<[^\n<>]+>>/;
 
 const USER_REQUEST_RE = /<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/g;
 
-/**
- * Remove all balanced `<tag>...</tag>` blocks (including nested occurrences of
- * the same tag) without regex backtracking.
- */
+function isTagNameBoundary(ch: string | undefined): boolean {
+  return ch === ">" || ch === " " || ch === "\t" || ch === "\n";
+}
+
+function findInnermostOpeningTag(
+  text: string,
+  openToken: string,
+  closeIdx: number,
+): number {
+  let cursor = text.lastIndexOf(openToken, closeIdx);
+  while (cursor !== -1) {
+    if (isTagNameBoundary(text[cursor + openToken.length])) {
+      const openEnd = text.indexOf(">", cursor + openToken.length);
+      if (openEnd !== -1 && openEnd < closeIdx) {
+        return cursor;
+      }
+    }
+    if (cursor === 0) break;
+    cursor = text.lastIndexOf(openToken, cursor - 1);
+  }
+  return -1;
+}
+
 function stripTagBlocks(input: string, tagName: string): string {
   const openToken = `<${tagName}`;
   const closeToken = `</${tagName}>`;
@@ -31,22 +50,7 @@ function stripTagBlocks(input: string, tagName: string): string {
       const closeIdx = current.indexOf(closeToken, searchFrom);
       if (closeIdx === -1) break;
 
-      // Find the innermost opening tag before this closing tag.
-      let openIdx = -1;
-      let cursor = current.lastIndexOf(openToken, closeIdx);
-      while (cursor !== -1) {
-        const nextChar = current[cursor + openToken.length];
-        if (nextChar === ">" || nextChar === " " || nextChar === "\t" || nextChar === "\n") {
-          const openEnd = current.indexOf(">", cursor + openToken.length);
-          if (openEnd !== -1 && openEnd < closeIdx) {
-            openIdx = cursor;
-            break;
-          }
-        }
-        if (cursor === 0) break;
-        cursor = current.lastIndexOf(openToken, cursor - 1);
-      }
-
+      const openIdx = findInnermostOpeningTag(current, openToken, closeIdx);
       if (openIdx === -1) {
         searchFrom = closeIdx + closeToken.length;
         continue;
@@ -97,7 +101,6 @@ export function unwrapUserRequest(raw: string): string {
     return matches.join("\n\n").trim();
   }
 
-  // If <USER_REQUEST> appeared explicitly with empty body, return empty string.
   if (/<USER_REQUEST>[\s\S]*?<\/USER_REQUEST>/.test(withoutOuterBlocks)) {
     return "";
   }
@@ -128,7 +131,6 @@ export function isSlashCommand(text: string): boolean {
   const firstToken = trimmed.split(/\s+/, 1)[0] ?? "";
   if (firstToken.length <= 1) return false;
 
-  // Multi-segment tokens like /Users/me/file.ts are filesystem paths, not slash commands.
   if (firstToken.indexOf("/", 1) !== -1) return false;
 
   const name = firstToken.slice(1);
@@ -140,7 +142,6 @@ export function isSlashCommand(text: string): boolean {
     return false;
   }
 
-  // Preserve real root paths (e.g. /tmp, /Users, /etc, /var).
   if (existsSync(firstToken)) {
     return false;
   }

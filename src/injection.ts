@@ -11,9 +11,6 @@ export interface SessionStartRenderOutput {
   notes: string[];
 }
 
-/**
- * Build concise Honcho memory directives for SessionStart injection.
- */
 export function honchoDirectives(scopes: readonly string[]): string {
   const [repoScope, machineScope] = scopes;
   const scopeHint =
@@ -33,10 +30,6 @@ export function honchoDirectives(scopes: readonly string[]): string {
   ].join("\n");
 }
 
-/**
- * Render the SessionStart system message content, normalized peer-card labels,
- * and diagnostic notes.
- */
 export function renderSessionStart(
   data: SessionStartRenderInput,
 ): SessionStartRenderOutput {

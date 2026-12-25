@@ -92,9 +92,7 @@ export function canonicalPath(p: string): string {
       cur = parent;
       try {
         return join(realpathBest(cur), ...tail);
-      } catch {
-        // Continue walking upward until an existing ancestor resolves.
-      }
+      } catch {}
     }
   }
 }
@@ -172,9 +170,7 @@ export function findProjectFile(
           if (statSync(candidate).isFile()) {
             return candidate;
           }
-        } catch {
-          // Ignore unreadable candidate and continue walking upward.
-        }
+        } catch {}
       }
     }
 
@@ -324,9 +320,7 @@ export function readProjectSettings(
     if (fd !== null) {
       try {
         closeSync(fd);
-      } catch {
-        // Ignore close errors after read completion.
-      }
+      } catch {}
     }
   }
 

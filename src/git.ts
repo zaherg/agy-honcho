@@ -52,9 +52,7 @@ export function getRepoName(cwd: string): string {
       if (statSync(join(gitRoot, ".git")).isDirectory()) {
         return sanitizeSessionPart(basename(gitRoot) || "root");
       }
-    } catch {
-      // Fall through to git rev-parse when .git cannot be stat'd.
-    }
+    } catch {}
   } else if (
     !(existsSync(join(absCwd, "HEAD")) && existsSync(join(absCwd, "objects")))
   ) {
@@ -86,9 +84,7 @@ export function getRepoName(cwd: string): string {
         if (bareName) return sanitizeSessionPart(bareName);
       }
     }
-  } catch {
-    // Non-git directory or git unavailable; fall back to basename.
-  }
+  } catch {}
 
   return sanitizeSessionPart(basename(absCwd) || "root");
 }

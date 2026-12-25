@@ -36,6 +36,7 @@ import type {
   AgyStopOutput,
   ConversationState,
   HonchoAgyConfig,
+  ParsedTranscript,
   TranscriptMessage,
 } from "../types.js";
 
@@ -79,25 +80,28 @@ function resolveStateKey(input: AgyStopInput, cwd: string): string {
   return `anon-${sha256Hex(fallbackSeed).slice(0, 16)}`;
 }
 
+function matchesLastSyncedUserInput(
+  state: ConversationState,
+  cleanedText: string,
+): boolean {
+  if (state.syncedStepIndex < 0) return false;
+  const lastSyncedUserMessage: TranscriptMessage = {
+    stepIndex: state.syncedStepIndex,
+    role: "user",
+    text: cleanedText,
+  };
+  return state.syncedHashes.includes(
+    hashTranscriptMessage(lastSyncedUserMessage),
+  );
+}
+
 function buildLastUserInputFallback(
   input: AgyStopInput,
   state: ConversationState,
 ): TranscriptMessage | null {
   if (typeof input.lastUserInput !== "string") return null;
   const cleaned = cleanUserPrompt(input.lastUserInput);
-  if (!cleaned) return null;
-
-  // Deduplicate repeated Stop hooks carrying the same lastUserInput.
-  if (state.syncedStepIndex >= 0) {
-    const prevCandidate: TranscriptMessage = {
-      stepIndex: state.syncedStepIndex,
-      role: "user",
-      text: cleaned,
-    };
-    if (state.syncedHashes.includes(hashTranscriptMessage(prevCandidate))) {
-      return null;
-    }
-  }
+  if (!cleaned || matchesLastSyncedUserInput(state, cleaned)) return null;
 
   const nextStep = state.syncedStepIndex < 0 ? 0 : state.syncedStepIndex + 1;
   return {
@@ -138,6 +142,12 @@ function buildOutboundMessages(
   });
 }
 
+function isTranscriptCaughtUp(
+  parsed: Pick<ParsedTranscript, "messages" | "hasAnyMessage">,
+): boolean {
+  return parsed.messages.length === 0 && Boolean(parsed.hasAnyMessage);
+}
+
 function collectPendingMessages(
   input: AgyStopInput,
   state: ConversationState,
@@ -163,8 +173,7 @@ function collectPendingMessages(
       };
     }
 
-    // Earlier messages existed in the file (already synced); skip lastUserInput fallback.
-    if (parsed.hasAnyMessage) {
+    if (isTranscriptCaughtUp(parsed)) {
       return { messages: [] };
     }
   }
@@ -296,7 +305,6 @@ export async function runStop(
   };
 
   if (prepared.length === 0) {
-    // All new messages stripped down to empty; advance cursor locally.
     recordSyncedMessages(stateKey, candidates, stateMetadata);
     return {};
   }
@@ -431,9 +439,7 @@ export async function main(): Promise<void> {
     if (input) {
       await runStop(input);
     }
-  } catch {
-    // Fail open: Stop hooks must never block conversation termination.
-  }
+  } catch {}
   await writeStdoutLine("{}\n");
   process.exitCode = 0;
 }

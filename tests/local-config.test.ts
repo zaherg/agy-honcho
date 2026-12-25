@@ -45,10 +45,8 @@ describe("local-config.ts", () => {
     const nested = join(proj, "a", "b", "c");
     mkdirSync(nested, { recursive: true });
 
-    // Only global config exists -> must be ignored.
     expect(findProjectFile(nested, home, globalCfg)).toBeNull();
 
-    // Repo-local config exists -> must be found from nested subdir.
     const localCfg = join(proj, ".honcho", "config.json");
     mkdirSync(join(proj, ".honcho"), { recursive: true });
     writeFileSync(localCfg, JSON.stringify({ workspace: "proj-ws" }));
@@ -646,7 +644,6 @@ describe("local-config.ts", () => {
     expect(overriddenRes.settings.sessionStrategy).toBe("per-directory");
     expect(overriddenRes.invalidSessionStrategy).toBeNull();
 
-    // Invalid hosts.agy.sessionStrategy does not leak valid top-level value.
     writeFileSync(
       cfgPath,
       JSON.stringify({
@@ -658,7 +655,6 @@ describe("local-config.ts", () => {
     expect(invalidHostRes.settings.sessionStrategy).toBeUndefined();
     expect(invalidHostRes.invalidSessionStrategy).toBe("directory");
 
-    // null hosts.agy.sessionStrategy does not suppress invalid top-level value.
     writeFileSync(
       cfgPath,
       JSON.stringify({
@@ -714,7 +710,6 @@ describe("local-config.ts", () => {
     const webCfg = loadConfig({ cwd: webDir, home, env });
     expect(resolveSessionName("c1", webDir, webCfg)).toBe("web");
 
-    // Global per-repo splits nested git repos unless splitSubmodules: false is set explicitly.
     const nested = join(monorepo, "nested-repo");
     mkdirSync(nested, { recursive: true });
     execFileSync("git", ["init", "-q"], { cwd: monorepo });
@@ -736,7 +731,6 @@ describe("local-config.ts", () => {
     const noSplitCfg = loadConfig({ cwd: nested, home, env });
     expect(getSessionScopesFor(nested, noSplitCfg)[0]).toBe("monorepo");
 
-    // Non-JSON symlink target does not leak leading token in parseError.
     const secretFile = join(home, "secret.txt");
     writeFileSync(secretFile, "AWS_SECRET_TOKEN_RAW_XYZ987654321");
     const symRepo = join(home, "sym-repo");
@@ -746,7 +740,6 @@ describe("local-config.ts", () => {
     expect(symRes.parseError).toContain("Invalid JSON");
     expect(symRes.parseError).not.toContain("AWS_SECRET_TOKEN_RAW_XYZ987654321");
 
-    // Sibling folder named ..work inside home is not treated as escaping home.
     const dotdotSibling = join(home, "..work");
     mkdirSync(join(dotdotSibling, ".honcho"), { recursive: true });
     writeFileSync(join(dotdotSibling, ".honcho", "config.json"), JSON.stringify({ workspace: "ok" }));
@@ -754,7 +747,6 @@ describe("local-config.ts", () => {
       join(dotdotSibling, ".honcho", "config.json"),
     );
 
-    // routingRefused ignores GIT_LITERAL_PATHSPECS and GIT_DIR overrides in process.env.
     const trackedRepo = join(home, "tracked-env-bypass");
     const emptyGitRepo = join(home, "empty-git-repo");
     mkdirSync(join(trackedRepo, ".honcho"), { recursive: true });
@@ -788,13 +780,11 @@ describe("local-config.ts", () => {
       else process.env.GIT_DIR = prevGitDir;
     }
 
-    // readProjectSettings rejects files larger than MAX_LOCAL_CONFIG_BYTES (256 KB).
     const bigFile = join(home, "big.json");
     writeFileSync(bigFile, `{"workspace":"${"a".repeat(262_200)}"}`);
     const bigRes = readProjectSettings(bigFile, "agy");
     expect(bigRes.parseError).toContain("262144");
 
-    // readProjectSettings ignores prototype keys and surfaces shadowed top-level invalid strategy.
     const protoFile = join(home, "proto.json");
     writeFileSync(
       protoFile,

@@ -293,7 +293,6 @@ describe("transcript parser", () => {
     expect(first.hasAnyMessage).toBe(true);
     expect(first.endByteOffset).toBe(Buffer.byteLength(turn1, "utf8"));
 
-    // 1. No-change: size === startByteOffset returns empty without falling back.
     const unchanged = parseTranscriptFile(file, {
       afterStepIndex: first.maxStepIndex,
       startByteOffset: first.endByteOffset,
@@ -305,7 +304,6 @@ describe("transcript parser", () => {
       endByteOffset: first.endByteOffset,
     });
 
-    // 2. Appended turn: size > startByteOffset reads only the newly appended bytes.
     const turn2 =
       "\n" +
       [
@@ -336,7 +334,6 @@ describe("transcript parser", () => {
       [3, "Turn 2 answer"],
     ]);
 
-    // 3. Misaligned offset fallback: rewrite line 0 longer so old offset lands mid-line.
     const rewritten = [
       JSON.stringify({
         step_index: 0,
@@ -370,7 +367,6 @@ describe("transcript parser", () => {
       [4, "Turn 3 after rewrite"],
     ]);
 
-    // 4. Truncated file fallback: size < startByteOffset falls back to full read.
     const truncated = JSON.stringify({
       step_index: 0,
       type: "USER_INPUT",
@@ -390,7 +386,6 @@ describe("transcript parser", () => {
       "Fresh rotated transcript",
     ]);
 
-    // Truncated to empty file reports hasAnyMessage: false.
     writeFileSync(file, "", "utf8");
     const emptyTruncated = parseTranscriptFile(file, {
       afterStepIndex: 0,

@@ -68,7 +68,6 @@ function safeErrorText(err: unknown): string {
   return redactSecrets(err instanceof Error ? err.message : String(err));
 }
 
-/** Build the shared warning emitted when MCP falls back to the plugin install directory. */
 export function pluginRootCwdWarning(cwd: string): ConfigProblem {
   return {
     severity: "warning",

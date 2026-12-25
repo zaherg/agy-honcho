@@ -450,7 +450,6 @@ describe("import engine", () => {
 
     const reqCountAfterFirst = mock.requests.length;
 
-    // Second run with no changes must be a no-op skip.
     const second = await importTranscripts({
       dryRun: false,
       source: sourceRoot,
@@ -465,7 +464,6 @@ describe("import engine", () => {
     expect(second.messagesUploaded).toBe(0);
     expect(mock.requests.length).toBe(reqCountAfterFirst);
 
-    // Appending one more message should upload only the new turn.
     writeTranscriptLines(transcriptFile, [
       {
         stepIndex: 0,
@@ -588,7 +586,6 @@ describe("cli subcommands", () => {
     expect(report.queue.totalWorkUnits).toBe(5);
     expect(report.conclusions.available).toBe(true);
     expect(report.conclusions.count).toBe(9);
-    // Read-only probe must not lazily create workspaces or peers.
     expect(
       mock.requests.filter((r) => r.method === "POST" && r.path === "/v3/workspaces"),
     ).toHaveLength(0);
@@ -596,7 +593,6 @@ describe("cli subcommands", () => {
       mock.requests.filter((r) => r.method === "POST" && r.path.endsWith("/peers")),
     ).toHaveLength(0);
 
-    // Scoped key returning 401 on workspace queueStatus / conclusions should still succeed.
     mock.requests.length = 0;
     mock.setOptions({ scopedKey401: true });
     const scopedRes = await runCliCaptured(["status", "--json"], { env, cwd: root });
@@ -613,7 +609,6 @@ describe("cli subcommands", () => {
       mock.requests.filter((r) => r.method === "POST" && r.path.endsWith("/peers")),
     ).toHaveLength(0);
 
-    // Invalid auth on probe endpoints must return exit 1 without leaking key.
     mock.setOptions({ expectedToken: "hch-different-token" });
     const failRes = await runCliCaptured(["status", "--json"], { env, cwd: root });
     expect(failRes.code).toBe(1);
@@ -646,7 +641,6 @@ describe("cli subcommands", () => {
 
     const env = { HOME: home, HONCHO_CONFIG_PATH: cfgPath };
 
-    // Must refuse --api-key in argv.
     const rejected = await runCliCaptured(
       ["setup", "--api-key", rawSecret, "--base-url", mock.baseUrl],
       { env, cwd: root },
@@ -775,7 +769,6 @@ describe("cli subcommands", () => {
     expect(byName.get("legacy-hooks")?.status).toBe("warn");
     expect(readFileSync(legacyHooksFile, "utf8")).toBe(legacyHooksRaw);
 
-    // Corrupt config must make doctor exit 1.
     writeFileSync(cfgPath, "{ broken", "utf8");
     const badRes = await runCliCaptured(["doctor", "--json"], {
       env,
@@ -985,7 +978,6 @@ describe("cli subcommands", () => {
     expect(logoutRes.code).toBe(1);
     expect(logoutRes.stderr).toContain('Unknown command "logout"');
 
-    // Cloud placeholder scaffold
     const cloudScaffold = await runCliCaptured(["setup", "--json"], { env, cwd: root });
     expect(cloudScaffold.code).toBe(0);
     const cloudJson = JSON.parse(cloudScaffold.stdout) as {
@@ -997,7 +989,6 @@ describe("cli subcommands", () => {
     expect(cloudJson.created).toBe(true);
     expect(cloudJson.placeholders).toEqual(["apiKey"]);
 
-    // Status rejects placeholder apiKey with zero HTTP calls.
     const phStatus = await runCliCaptured(["status", "--json"], { env, cwd: root });
     expect(phStatus.code).toBe(1);
     const phReport = JSON.parse(phStatus.stdout) as StatusReport;
@@ -1005,7 +996,6 @@ describe("cli subcommands", () => {
     expect(phReport.connected).toBe(false);
     expect(mock.requests).toHaveLength(0);
 
-    // Self-hosted placeholder scaffold adds baseUrl placeholder.
     const selfScaffold = await runCliCaptured(
       ["setup", "--self-hosted", "--json"],
       { env, cwd: root },
@@ -1023,7 +1013,6 @@ describe("cli subcommands", () => {
     expect(savedSelf.hosts.agy.apiKey).toBe("<YOUR_HONCHO_API_KEY>");
     expect(mock.requests).toHaveLength(0);
 
-    // Reject placeholder API key via stdin and via HONCHO_API_KEY env.
     const badStdin = await runCliCaptured(["setup", "--api-key-stdin"], {
       env,
       cwd: root,
@@ -1039,7 +1028,6 @@ describe("cli subcommands", () => {
     expect(badEnv.code).toBe(1);
     expect(badEnv.stderr).toContain("HONCHO_API_KEY");
 
-    // Reject real HONCHO_API_KEY when stored baseUrl is still a placeholder.
     const badBase = await runCliCaptured(["setup"], {
       env: { ...env, HONCHO_API_KEY: "hch-real-test-key-1234" },
       cwd: root,
@@ -1048,7 +1036,6 @@ describe("cli subcommands", () => {
     expect(badBase.stderr).toContain("<YOUR_HONCHO_BASE_URL>");
     expect(mock.requests).toHaveLength(0);
 
-    // Passing --base-url for a self-hosted no-auth server removes stale placeholder apiKey.
     const selfNoAuth = await runCliCaptured(
       ["setup", "--base-url", mock.baseUrl],
       { env, cwd: root },
@@ -1150,7 +1137,6 @@ describe("cli subcommands", () => {
       PLUGIN_ROOT: pluginDir,
     };
 
-    // 1a. Default brain scan (no source) from a normal workspace cwd stays isolated per conversationId.
     const workspaceDir = join(root, "my-workspace");
     mkdirSync(workspaceDir, { recursive: true });
     writeFileSync(
@@ -1181,7 +1167,6 @@ describe("cli subcommands", () => {
     const sessions = isoDry.entries.map((e) => e.sessionName).sort();
     expect(sessions).toEqual(["conv-a", "conv-b"]);
 
-    // 1b. Explicit source from PLUGIN_ROOT also stays isolated via cwdIsPluginRoot.
     const pluginIsoDry = await importTranscripts({
       dryRun: true,
       source: brainRoot,
@@ -1196,7 +1181,6 @@ describe("cli subcommands", () => {
       "conv-b",
     ]);
 
-    // 1c. Live import re-imports for legacy manifest+state missing workspace and on workspace switch.
     const firstLive = await importTranscripts({
       dryRun: false,
       stateDir,
@@ -1256,7 +1240,6 @@ describe("cli subcommands", () => {
     expect(reimportSwitched.imported).toBe(2);
     expect(reimportSwitched.skipped).toBe(0);
 
-    // 2. import --dry-run rejects invalid-session-strategy.
     writeFileSync(
       cfgPath,
       JSON.stringify({
@@ -1282,7 +1265,6 @@ describe("cli subcommands", () => {
     expect(badDry.errors.length).toBeGreaterThan(0);
     expect(badDry.errors[0]).toContain("directory");
 
-    // 3. Live import rejects placeholder apiKey on self-hosted endpoint.
     mock.requests.length = 0;
     writeFileSync(
       cfgPath,
@@ -1320,7 +1302,6 @@ describe("cli subcommands", () => {
     const cfgPath = join(home, ".honcho", "config.json");
     const env = { HOME: home, HONCHO_CONFIG_PATH: cfgPath };
 
-    // 1. --self-hosted with --api-key-stdin and no --base-url is rejected without network call.
     const selfWithKey = await runCliCaptured(["setup", "--self-hosted", "--api-key-stdin"], {
       env,
       cwd: root,
@@ -1330,7 +1311,6 @@ describe("cli subcommands", () => {
     expect(selfWithKey.stderr).toContain("--base-url");
     expect(mock.requests).toHaveLength(0);
 
-    // 2. Non-scaffold setup reports sessionStrategy in JSON and text output.
     const directRes = await runCliCaptured(
       ["setup", "--base-url", mock.baseUrl, "--session-strategy", "per-repo", "--no-verify", "--json"],
       { env, cwd: root },
@@ -1345,7 +1325,6 @@ describe("cli subcommands", () => {
     expect(directText.code).toBe(0);
     expect(directText.stdout).toContain("Session strategy: per-repo");
 
-    // 3. Ambient HONCHO_API_KEY does not overwrite existing self-hosted no-auth config and emits notice.
     const metaRes = await runCliCaptured(["setup", "--session-strategy", "per-directory"], {
       env: { ...env, HONCHO_API_KEY: "hch-ambient-cloud-999999" },
       cwd: root,
@@ -1357,7 +1336,6 @@ describe("cli subcommands", () => {
     expect(afterMeta.hosts.agy.apiKey).toBeUndefined();
     expect(afterMeta.hosts.agy.sessionStrategy).toBe("per-directory");
 
-    // 3b. setup isolates baseline from repo-local baseUrl and resets dashboardUrl switching to Cloud.
     const localRepo = join(home, "local-hijack");
     mkdirSync(join(localRepo, ".honcho"), { recursive: true });
     writeFileSync(
@@ -1376,7 +1354,6 @@ describe("cli subcommands", () => {
     expect(cloudSwitchJson.baseUrl).toBe("https://api.honcho.dev");
     expect(cloudSwitchJson.dashboardUrl).toBe("https://app.honcho.dev");
 
-    // 4. status text output prints Config:, Cwd:, and falls back when HOME is empty.
     writeFileSync(
       cfgPath,
       JSON.stringify({
@@ -1401,7 +1378,6 @@ describe("cli subcommands", () => {
     expect(statusText.stdout).toContain(`Config: ${cfgPath}`);
     expect(statusText.stdout).toContain(`Cwd: ${root}`);
 
-    // 4b. setup refuses invalid existing global sessionStrategy when --session-strategy is omitted, and status prints <invalid>.
     writeFileSync(
       cfgPath,
       JSON.stringify({
@@ -1431,7 +1407,6 @@ describe("cli subcommands", () => {
     expect(badStatusConv.session.resolvedName).toBeNull();
     expect(badStatusConv.session.dashboardUrl).toBeNull();
 
-    // 5. doctor redacts secrets, strips userinfo (including username-only Cloud URLs), and warns on shadowed strategy.
     writeFileSync(
       cfgPath,
       JSON.stringify({
@@ -1494,7 +1469,6 @@ describe("cli subcommands", () => {
     expect(docCloudUser.stdout).not.toContain("tokenonly@");
     expect(docCloudUser.stdout).toContain("https://api.honcho.dev");
 
-    // 6. First-time setup and status succeed read-only when workspace does not exist yet (404 on queue/conclusions).
     const freshMock = startMockHonchoServer({
       expectedToken: "hch-first-time-secret-999",
       uncreatedWorkspace404: true,
@@ -1534,7 +1508,6 @@ describe("cli subcommands", () => {
     expect(freshStatusJson.queue.reason).toBe("workspace not created yet");
     expect(freshStatusJson.conclusions).toEqual({ available: true, count: 0 });
 
-    // A wrong baseUrl path that 404s on /v3/workspaces/list too still fails connectivity.
     const badPathStatus = await collectHonchoStatus({
       cwd: root,
       env: {
@@ -1544,7 +1517,6 @@ describe("cli subcommands", () => {
     });
     expect(badPathStatus.connected).toBe(false);
 
-    // 7. cli setup ignores ambient HONCHO_BASE_URL and HONCHO_WORKSPACE when probing global baseline.
     const ambientSetup = await runCliCaptured(
       ["setup", "--api-key-stdin", "--json"],
       {
@@ -1567,7 +1539,6 @@ describe("cli subcommands", () => {
     expect(ambientSetupJson.baseUrl).toBe(freshMock.baseUrl);
     expect(ambientSetupJson.workspace).toBe("agy");
 
-    // 8. importTranscripts counts partial per-item uploads in summary.messagesUploaded.
     const partialMock = startMockHonchoServer({
       failMessageSubstring: "POISON_TURN",
     });
@@ -1595,7 +1566,6 @@ describe("cli subcommands", () => {
     expect(partialSummary.entries[0]?.messagesUploaded).toBe(1);
     expect(partialSummary.messagesUploaded).toBe(1);
 
-    // 9. scripts/run-js.sh discovers fixed version-manager shim (~/.volta/bin/node) under empty PATH.
     if (
       process.platform !== "win32" &&
       !existsSync("/opt/homebrew/bin/bun") &&

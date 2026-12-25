@@ -37,7 +37,6 @@ describe("git.ts", () => {
     expect(getRepoName(repo)).toBe("My-Repo-v2");
     expect(getRepoName(nested)).toBe("My-Repo-v2");
 
-    // Clearing PATH proves nested subdirectory resolution skips spawning git.
     const prevPath = process.env.PATH;
     process.env.PATH = "";
     try {

@@ -1,7 +1,3 @@
-/**
- * Authoritative domain types and hook/config/state contracts for agy-honcho.
- */
-
 export const SESSION_STRATEGIES = [
   "per-chat",
   "per-repo",

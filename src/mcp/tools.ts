@@ -216,13 +216,9 @@ async function resolveToolContext(
               },
             };
           }
-        } catch {
-          // Skip invalid or inaccessible client root entries.
-        }
+        } catch {}
       }
-    } catch {
-      // Fall back to process cwd when client roots lookup fails or times out.
-    }
+    } catch {}
   }
 
   const procCwd = resolve(process.cwd());
@@ -252,7 +248,6 @@ function nonEmptyStr(value: string | undefined): string | undefined {
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
-/** Resolve working directory and optional conversation ID from options or environment. */
 export function resolveMcpContext(
   opts: McpToolContextOptions = {},
 ): ResolvedMcpContext {
@@ -315,7 +310,6 @@ export function clampMinInt(
   return whole < min ? min : whole;
 }
 
-/** Truncate `text` to at most `maxLen` characters. */
 export function truncateText(
   text: string,
   maxLen = MAX_SEARCH_CONTENT_CHARS,
@@ -513,7 +507,6 @@ function sanitizeLocalSettings(config: HonchoAgyConfig) {
   return settings;
 }
 
-/** Register all 10 `honcho_*` MCP tools on `server`. */
 export function registerHonchoTools(
   server: McpServer,
   opts: McpToolContextOptions = {},
@@ -521,7 +514,6 @@ export function registerHonchoTools(
   const baseCtx = resolveMcpContext(opts);
   const logger = createLogger({ env: baseCtx.env });
 
-  // 1. honcho_chat
   server.registerTool(
     "honcho_chat",
     {
@@ -646,7 +638,6 @@ export function registerHonchoTools(
     },
   );
 
-  // 2. honcho_search
   server.registerTool(
     "honcho_search",
     {
@@ -801,7 +792,6 @@ export function registerHonchoTools(
     },
   );
 
-  // 3. honcho_create_conclusion
   server.registerTool(
     "honcho_create_conclusion",
     {
@@ -929,7 +919,6 @@ export function registerHonchoTools(
     },
   );
 
-  // 4. honcho_list_conclusions
   server.registerTool(
     "honcho_list_conclusions",
     {
@@ -996,7 +985,6 @@ export function registerHonchoTools(
     },
   );
 
-  // 5. honcho_query_conclusions
   server.registerTool(
     "honcho_query_conclusions",
     {
@@ -1063,7 +1051,6 @@ export function registerHonchoTools(
     },
   );
 
-  // 6. honcho_delete_conclusion
   server.registerTool(
     "honcho_delete_conclusion",
     {
@@ -1117,7 +1104,6 @@ export function registerHonchoTools(
     },
   );
 
-  // 7. honcho_get_config
   server.registerTool(
     "honcho_get_config",
     {
@@ -1237,7 +1223,6 @@ export function registerHonchoTools(
     },
   );
 
-  // 8. honcho_set_config
   server.registerTool(
     "honcho_set_config",
     {
@@ -1369,7 +1354,6 @@ export function registerHonchoTools(
     },
   );
 
-  // 9. honcho_setup
   server.registerTool(
     "honcho_setup",
     {
@@ -1489,7 +1473,6 @@ export function registerHonchoTools(
     },
   );
 
-  // 10. honcho_status
   server.registerTool(
     "honcho_status",
     {

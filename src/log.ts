@@ -28,7 +28,6 @@ export function getLogPath(env: Record<string, string | undefined> = process.env
   return join(home, ".honcho", "agy-honcho.log");
 }
 
-/** Check whether activity logging is enabled based on env and explicit override. */
 export function isLoggingEnabled(opts: LogOptions = {}): boolean {
   if (opts.enabled === false) return false;
   const env = opts.env ?? process.env;
@@ -134,9 +133,7 @@ function writeLogEntry(
     mkdirSync(dirname(filePath), { recursive: true, mode: 0o700 });
     rotateLogIfNeeded(filePath);
     appendFileSync(filePath, line, { encoding: "utf8", mode: 0o600 });
-  } catch {
-    // Logging must never crash hooks or MCP tool execution.
-  }
+  } catch {}
 }
 
 /** Append an informational JSONL line to the rotating activity log. Never throws. */
@@ -180,7 +177,6 @@ export function logError(
   writeLogEntry("error", message, mergedMeta, opts);
 }
 
-/** Create a bound logger scoped to fixed options (for hooks, CLI, and tests). */
 export function createLogger(opts: LogOptions = {}) {
   return {
     info: (message: string, meta?: Record<string, unknown>) =>

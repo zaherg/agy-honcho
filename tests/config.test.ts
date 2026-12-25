@@ -507,7 +507,6 @@ describe("config.ts", () => {
     const cfgPath = join(dir, ".honcho", "config.json");
     const env = { HOME: dir, HONCHO_CONFIG_PATH: cfgPath, USER: "fallback-user" };
 
-    // 1. Fresh cloud scaffold creates file with 0600 mode and placeholder apiKey.
     const created = await scaffoldAgySetup({ env, cwd: dir, path: cfgPath });
     expect(created.created).toBe(true);
     expect(created.updated).toBe(false);
@@ -522,7 +521,6 @@ describe("config.ts", () => {
     expect(placeholderCfg.problems.some((p) => p.code === "placeholder-api-key")).toBe(true);
     expect(describeAuth(placeholderCfg)).toContain(PLACEHOLDER_API_KEY);
 
-    // 2. Self-hosted scaffold writes placeholder baseUrl and preserves sibling hosts.pi + peerName suggestion.
     const selfCfgPath = join(dir, "self-config.json");
     writeFileSync(
       selfCfgPath,
@@ -558,7 +556,6 @@ describe("config.ts", () => {
     expect(selfRaw.keepTop).toBe(true);
     expect(selfRaw.hosts.pi.peerName).toBe("shared-user");
 
-    // 3. Invalid baseUrl reports invalid-base-url error.
     writeFileSync(
       selfCfgPath,
       JSON.stringify({
@@ -579,7 +576,6 @@ describe("config.ts", () => {
     });
     expect(invalidUrlLoaded.problems.some((p) => p.code === "invalid-base-url" && p.severity === "error")).toBe(true);
 
-    // 4. Switching from placeholder baseUrl back to cloud preserves existing real apiKey.
     writeFileSync(
       selfCfgPath,
       JSON.stringify({
@@ -606,7 +602,6 @@ describe("config.ts", () => {
     expect(afterSwitch.hosts.agy.baseUrl).toBeUndefined();
     expect(afterSwitch.hosts.agy.apiKey).toBe("hch-real-key-9999");
 
-    // 5. Rejects invalid names, corrupt JSON, and newer schema versions.
     await expect(
       scaffoldAgySetup({ env, cwd: dir, path: cfgPath, workspace: "bad ws!" }),
     ).rejects.toThrow();
@@ -632,7 +627,6 @@ describe("config.ts", () => {
     ).rejects.toThrow();
     expect(readFileSync(futurePath, "utf8")).toBe(futureRaw);
 
-    // 6. Placeholder HONCHO_API_KEY does not fall through to global real key.
     const overridePath = join(dir, "override-config.json");
     writeFileSync(
       overridePath,
@@ -664,7 +658,6 @@ describe("config.ts", () => {
     expect(envProblem?.path).toBe("HONCHO_API_KEY");
     expect(envProblem?.message).toContain("HONCHO_API_KEY");
 
-    // 7. Working self-hosted no-auth config stays idempotent without injecting placeholder apiKey.
     const noAuthPath = join(dir, "self-noauth.json");
     writeFileSync(
       noAuthPath,
@@ -698,7 +691,6 @@ describe("config.ts", () => {
     expect(noAuthRaw.hosts.agy.apiKey).toBeUndefined();
     expect(noAuthRaw.hosts.agy.baseUrl).toBe("http://localhost:8000");
 
-    // 8. selfHosted refuses to overwrite an existing Honcho Cloud config with a real apiKey.
     await expect(
       scaffoldAgySetup({
         env: { ...env, HONCHO_CONFIG_PATH: overridePath },
@@ -708,7 +700,6 @@ describe("config.ts", () => {
       }),
     ).rejects.toThrow(/Honcho Cloud API key/);
 
-    // 9. preserveExistingIdentity refuses changing existing workspace, peerName, or aiPeer.
     await expect(
       scaffoldAgySetup({
         env: { ...env, HONCHO_CONFIG_PATH: noAuthPath },
@@ -737,7 +728,6 @@ describe("config.ts", () => {
       }),
     ).rejects.toThrow(/already set/);
 
-    // 10. Malformed JSON containing a secret is redacted in parse-error problem messages.
     const leakPath = join(dir, "leak.json");
     writeFileSync(leakPath, '{"apiKey":"hch-secret-leak-99999999"', "utf8");
     const leakCfg = loadConfig({
@@ -759,7 +749,6 @@ describe("config.ts", () => {
     mkdirSync(repo, { recursive: true });
     const env = { HOME: home, HONCHO_CONFIG_PATH: cfgPath };
 
-    // 1. Global hosts.agy.sessionStrategy is honored with no ignored-host-key warning.
     writeFileSync(
       cfgPath,
       JSON.stringify({
@@ -782,7 +771,6 @@ describe("config.ts", () => {
       false,
     );
 
-    // 2. Repo-local .honcho/config.json overrides global.
     mkdirSync(join(repo, ".honcho"), { recursive: true });
     writeFileSync(
       join(repo, ".honcho", "config.json"),
@@ -792,7 +780,6 @@ describe("config.ts", () => {
     expect(localCfg.sessionStrategy).toBe("per-repo");
     expect(localCfg.sources.sessionStrategy).toBe("local");
 
-    // 3. HONCHO_SESSION_STRATEGY overrides repo-local and global.
     const envCfg = loadConfig({
       cwd: repo,
       home,
@@ -801,7 +788,6 @@ describe("config.ts", () => {
     expect(envCfg.sessionStrategy).toBe("per-chat");
     expect(envCfg.sources.sessionStrategy).toBe("env");
 
-    // 4. Invalid sessionStrategy in env, local, or global emits invalid-session-strategy error.
     const badEnvCfg = loadConfig({
       cwd: repo,
       home,
@@ -848,7 +834,6 @@ describe("config.ts", () => {
       expect(globalErr?.message).toContain("per-chat, per-repo, per-directory");
     }
 
-    // 5. saveAgyHost persists valid sessionStrategy, rejects invalid, and scaffoldAgySetup preserves it.
     await saveAgyHost({ sessionStrategy: "per-repo" }, { env, path: cfgPath });
     const saved = JSON.parse(readFileSync(cfgPath, "utf8")) as Record<string, any>;
     expect(saved.hosts.agy.sessionStrategy).toBe("per-repo");
@@ -880,7 +865,6 @@ describe("config.ts", () => {
     mkdirSync(join(repo, ".honcho"), { recursive: true });
     const env = { HOME: home, HONCHO_CONFIG_PATH: cfgPath };
 
-    // 1. HONCHO_SESSION_STRATEGY overrides repo-local per-repo in resolveSessionName.
     writeFileSync(
       join(repo, ".honcho", "config.json"),
       JSON.stringify({ sessionStrategy: "per-repo" }),
@@ -894,7 +878,6 @@ describe("config.ts", () => {
     expect(envOverLocal.sources.sessionStrategy).toBe("env");
     expect(resolveSessionName("conv-1", repo, envOverLocal)).toBe("conv-1");
 
-    // 2. Shadowed invalid sessionStrategy is warning while valid override succeeds.
     writeFileSync(
       join(repo, ".honcho", "config.json"),
       JSON.stringify({ sessionStrategy: "directory" }),
@@ -911,7 +894,6 @@ describe("config.ts", () => {
     );
     expect(shadowedProb?.severity).toBe("warning");
 
-    // 3. Invalid winning HONCHO_SESSION_STRATEGY keeps sources.sessionStrategy === "env".
     writeFileSync(
       cfgPath,
       JSON.stringify({
@@ -937,7 +919,6 @@ describe("config.ts", () => {
     );
     expect(winnerProb?.path).toBe("HONCHO_SESSION_STRATEGY");
 
-    // 4. invalidSessionStrategyMessage blocks prompt injection, secrets, and quadruple quotes.
     const emptyMsg = invalidSessionStrategyMessage("", "src");
     expect(emptyMsg).toContain('Invalid sessionStrategy "" in src');
     expect(emptyMsg).not.toContain('""""');
@@ -948,7 +929,6 @@ describe("config.ts", () => {
     expect(secMsg).toContain("<invalid value>");
     expect(secMsg).not.toContain("hch-secret-token-123456");
 
-    // 5. HONCHO_BASE_URL to another server never leaks global or local API keys.
     writeFileSync(
       cfgPath,
       JSON.stringify({
@@ -977,7 +957,6 @@ describe("config.ts", () => {
     expect(envSwitch.auth.source).toBe("none");
     expect(envSwitch.auth.token).toBeUndefined();
 
-    // 6. scaffoldAgySetup preserves pending self-hosted placeholder baseUrl when selfHosted is omitted.
     const pendingSelf = join(dir, "pending-self.json");
     writeFileSync(
       pendingSelf,
@@ -1007,7 +986,6 @@ describe("config.ts", () => {
     expect(savedPending.hosts.agy.baseUrl).toBe(PLACEHOLDER_BASE_URL);
     expect(savedPending.hosts.agy.apiKey).toBe("selfhosted-secret-12345");
 
-    // 7. dashboardSessionUrl returns empty string for placeholder/invalid URLs.
     expect(
       dashboardSessionUrl(
         {
@@ -1031,7 +1009,6 @@ describe("config.ts", () => {
       ),
     ).toBe("");
 
-    // 8. redactSecrets handles HONCHO_API_KEY=, Basic, URL userinfo, and escaped JSON quotes.
     const redacted = redactSecrets(
       'HONCHO_API_KEY=my-secret-value-123 Authorization: Basic dXNlcjpwYXNzMTIz https://alice:superpass@example.com/path {"apiKey":"abc\\"defghijklmno"}',
     );
@@ -1040,7 +1017,6 @@ describe("config.ts", () => {
     expect(redacted).not.toContain("superpass");
     expect(redacted).not.toContain("defghijklmno");
 
-    // 9. getSessionScopesFor uses effective strategy for submodule scoping.
     const outer = join(home, "outer");
     const sub = join(outer, "sub");
     mkdirSync(join(outer, ".honcho"), { recursive: true });
@@ -1058,7 +1034,6 @@ describe("config.ts", () => {
     });
     expect(getSessionScopesFor(sub, overrideNoSplit)[0]).toBe("outer");
 
-    // 10. redactSecrets preserves prose, handles Basic/URL/JSON/punctuation edge cases, and is idempotent.
     const prose = "User prefers basic authentication. Basic configuration steps and Basic settings.";
     expect(redactSecrets(prose)).toBe(prose);
     const edgeInput =
@@ -1075,7 +1050,6 @@ describe("config.ts", () => {
     expect(edgeRedacted).toContain("https://host:8080?email=a@b.com");
     expect(redactSecrets(edgeRedacted)).toBe(edgeRedacted);
 
-    // 11. resolveHookCwd rejects unrelated cwd in multi-root and skips PLUGIN_ROOT root.
     const wsA = join(dir, "ws-a");
     const wsB = join(dir, "ws-b");
     const unrelated = join(dir, "unrelated");
@@ -1101,7 +1075,6 @@ describe("config.ts", () => {
       }),
     ).toBe(true);
 
-    // 12. HONCHO_BASE_URL matching global preserves repo-local apiKey; HOME="" falls back; shadowed top-level local warns.
     const sameServerRepo = join(home, "same-server");
     mkdirSync(join(sameServerRepo, ".honcho"), { recursive: true });
     writeFileSync(
@@ -1145,7 +1118,6 @@ describe("config.ts", () => {
       ),
     ).toBe(true);
 
-    // 13. scaffoldAgySetup preservedBaseUrl=false on Cloud overwrite, rejects invalid strategy/baseUrl, and sanitizes baseUrl.
     const cloudToSelf = join(dir, "cloud-to-self.json");
     writeFileSync(
       cloudToSelf,
@@ -1208,7 +1180,6 @@ describe("config.ts", () => {
     });
     expect(credsRes.baseUrl).toBe("https://self.example.com");
 
-    // 14. dashboardSessionUrl rejects non-HTTP(S) templates; sanitizeDisplayUrl strips non-HTTP userinfo and query/hash tokens.
     expect(
       dashboardSessionUrl(
         {
@@ -1297,7 +1268,6 @@ describe("config.ts", () => {
       expect(redactSecrets(once)).toBe(once);
     }
 
-    // 15. invalidSessionStrategyMessage shows <non-string> and masks secret-like tokens.
     expect(invalidSessionStrategyMessage("<non-string>", "src")).toContain("<non-string>");
     expect(invalidSessionStrategyMessage("AKIAIOSFODNN7EXAMPLE", "src")).toContain("<invalid value>");
     expect(invalidSessionStrategyMessage("0123456789abcdef0123456789abcdef", "src")).toContain("<invalid value>");
@@ -1308,7 +1278,6 @@ describe("config.ts", () => {
       scaffoldAgySetup({ sessionStrategy: true as any, env: { ...env, HONCHO_CONFIG_PATH: credsUrlPath }, cwd: dir, path: credsUrlPath }),
     ).rejects.toThrow(/<non-string>/);
 
-    // 16. OS usernames with dots or spaces sanitize cleanly in scaffoldAgySetup and loadConfig.
     const corpPath = join(dir, "corp-user.json");
     const corpEnv = { HOME: dir, HONCHO_CONFIG_PATH: corpPath, USER: "jane.doe" };
     const corpScaffold = await scaffoldAgySetup({
@@ -1330,7 +1299,6 @@ describe("config.ts", () => {
     expect(winLoaded.peerName).toBe("Jane-Doe");
     expect(winLoaded.problems.some((p) => p.code === "invalid-name")).toBe(false);
 
-    // 17. Uppercase HTTP(S) schemes, schemeless host:port/path, saveAgyHost HTTPS://, and invalid local dashboardUrl.
     expect(validateHttpUrl("baseUrl", "HTTP://localhost:8000/")).toEqual({
       ok: true,
       url: "http://localhost:8000",
@@ -1386,7 +1354,6 @@ describe("config.ts", () => {
     expect(badDashCfg.dashboardUrl).toBe("ftp://bad.example.com");
     expect(dashboardSessionUrl(badDashCfg, "sess-1")).toBe("");
 
-    // 18. Whitespace-only HONCHO_WORKSPACE / HONCHO_AI_PEER fall back to "agy", and baseUrl diagnostics attribute true source.
     const wsFallbackCfg = loadConfig({
       cwd: dir,
       home: dir,

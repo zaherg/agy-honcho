@@ -52,7 +52,6 @@ export function sanitizeConversationId(conversationId: string): string {
   return sha256Hex(conversationId || "empty").slice(0, 32);
 }
 
-/** Compute the per-conversation state file path under the resolved state directory. */
 export function conversationStatePath(
   conversationId: string,
   opts: StateOptions = {},
@@ -78,9 +77,7 @@ function writeJsonAtomic(filePath: string, data: unknown): void {
   } catch (err) {
     try {
       if (existsSync(tmp)) unlinkSync(tmp);
-    } catch {
-      // Ignore cleanup failures after write/rename error.
-    }
+    } catch {}
     throw err;
   }
 }
@@ -171,14 +168,12 @@ export function writeConversationState(
   });
 }
 
-/** Compute the deduplication SHA-256 digest for a transcript message. */
 export function hashTranscriptMessage(
   msg: Pick<TranscriptMessage, "stepIndex" | "role" | "text">,
 ): string {
   return sha256Hex(`${msg.stepIndex}:${msg.role}:${msg.text}`);
 }
 
-/** Check whether a transcript message has already been synced. */
 export function isMessageSynced(
   state: ConversationState,
   msg: Pick<TranscriptMessage, "stepIndex" | "role" | "text">,
@@ -262,7 +257,6 @@ export function recordSyncedMessages(
   return next;
 }
 
-/** Return the path to the bulk-import deduplication manifest. */
 export function importManifestPath(opts: StateOptions = {}): string {
   return join(resolveStateDir(opts.stateDir, opts.env), "import-manifest.json");
 }

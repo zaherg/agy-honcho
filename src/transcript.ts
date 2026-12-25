@@ -15,10 +15,6 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-/**
- * Extract plain text from either a string or an array of `{ type: "text", text }`
- * content blocks, ignoring thinking and tool-call blocks.
- */
 function extractTextContent(value: unknown): string {
   if (typeof value === "string") {
     return value;
@@ -118,7 +114,6 @@ export function parseTranscriptLine(line: string): TranscriptMessage | null {
     };
   }
 
-  // PLANNER_RESPONSE: omit thinking and tool_calls; extract visible reply text.
   const replyText = firstNonEmptyText([
     parsed.response,
     parsed.modified_response,

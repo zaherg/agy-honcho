@@ -145,9 +145,7 @@ function defaultOsUsername(env: Env): string {
   try {
     const infoCandidate = sanitizeInferredPeerName(userInfo().username);
     if (infoCandidate) return infoCandidate;
-  } catch {
-    // Ignore passwd lookup failures in minimal environments.
-  }
+  } catch {}
   return "user";
 }
 
@@ -254,21 +252,46 @@ export function isPlaceholderValue(value: string | undefined): boolean {
   );
 }
 
-/** Return true when resolved config diagnostics flag a placeholder API key. */
 export function hasPlaceholderApiKey(
   config: Pick<HonchoAgyConfig, "problems">,
 ): boolean {
   return config.problems.some((p) => p.code === "placeholder-api-key");
 }
 
-/** Return true when resolved config diagnostics flag a placeholder base URL. */
 export function hasPlaceholderBaseUrl(
   config: Pick<HonchoAgyConfig, "problems">,
 ): boolean {
   return config.problems.some((p) => p.code === "placeholder-base-url");
 }
 
-/** Validate and normalize an HTTP or HTTPS URL string. */
+const COLON_PREFIX_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
+const SCHEMELESS_PORT_SUFFIX_RE = /^\d+(?:[/?#]|$)/;
+
+function isSchemelessHostPort(afterColon: string): boolean {
+  return SCHEMELESS_PORT_SUFFIX_RE.test(afterColon);
+}
+
+function checkUrlSchemeOrHostPort(field: string, trimmed: string): string | null {
+  const lower = trimmed.toLowerCase();
+  if (trimmed.includes("://")) {
+    if (!lower.startsWith("http://") && !lower.startsWith("https://")) {
+      return `${field} must use http:// or https://`;
+    }
+    return null;
+  }
+  if (COLON_PREFIX_RE.test(trimmed)) {
+    const colonIdx = trimmed.indexOf(":");
+    const beforeColon = lower.slice(0, colonIdx);
+    const afterColon = trimmed.slice(colonIdx + 1);
+    if (!isSchemelessHostPort(afterColon)) {
+      return beforeColon === "localhost"
+        ? `${field} is not a valid HTTP(S) URL`
+        : `${field} must use http:// or https://`;
+    }
+  }
+  return null;
+}
+
 export function validateHttpUrl(
   field: string,
   raw: string,
@@ -277,29 +300,9 @@ export function validateHttpUrl(
   if (!trimmed) {
     return { ok: false, error: `${field} must not be empty` };
   }
-  const lower = trimmed.toLowerCase();
-  if (trimmed.includes("://")) {
-    if (!lower.startsWith("http://") && !lower.startsWith("https://")) {
-      return {
-        ok: false,
-        error: `${field} must use http:// or https://`,
-      };
-    }
-  } else if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) {
-    const colonIdx = trimmed.indexOf(":");
-    const beforeColon = lower.slice(0, colonIdx);
-    const afterColon = trimmed.slice(colonIdx + 1);
-    // Reject non-HTTP schemes like javascript:, file:, or http:host (missing //),
-    // while allowing schemeless host:port and host:port/path.
-    if (!/^\d+(?:[/?#]|$)/.test(afterColon)) {
-      return {
-        ok: false,
-        error:
-          beforeColon === "localhost"
-            ? `${field} is not a valid HTTP(S) URL`
-            : `${field} must use http:// or https://`,
-      };
-    }
+  const schemeError = checkUrlSchemeOrHostPort(field, trimmed);
+  if (schemeError) {
+    return { ok: false, error: schemeError };
   }
 
   const normalized = normalizeHttpBaseUrl(trimmed);
@@ -439,9 +442,7 @@ export function sanitizeDisplayUrl(raw: string): string {
       if (next !== null) {
         cleaned = next;
       }
-    } catch {
-      // Keep original string for redaction if it is not a parseable URL.
-    }
+    } catch {}
   }
   if (
     !cleaned.includes("://") &&
@@ -1348,7 +1349,6 @@ export function resolveSessionName(
   return sanitizeSessionPart(basename(resolve(cwd)) || "root");
 }
 
-/** Compute sanitized, deduplicated session scopes for `cwd` and `config`. */
 export function getSessionScopesFor(
   cwd: string,
   config: Pick<HonchoAgyConfig, "local"> &
@@ -1360,7 +1360,6 @@ export function getSessionScopesFor(
   );
 }
 
-/** Build the Honcho dashboard URL for viewing a session. */
 export function dashboardSessionUrl(
   config: Pick<HonchoAgyConfig, "dashboardUrl" | "baseUrl" | "workspace" | "isCloud">,
   sessionName: string,
@@ -1424,7 +1423,6 @@ export function describeAuth(
   }
 }
 
-/** Mask an API key or token for safe display in status output and logs. */
 export function maskSecret(key: string | undefined): string {
   if (!key) return "(unset)";
   const trimmed = key.trim();
@@ -1442,7 +1440,6 @@ export function isMessageSavingEnabled(
   return config.enabled && config.saveMessages;
 }
 
-/** Return configuration diagnostics (errors and warnings) for the current setup. */
 export function getConfigDiagnostics(opts: LoadConfigOptions = {}): ConfigProblem[] {
   return loadConfig(opts).problems;
 }

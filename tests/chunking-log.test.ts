@@ -70,7 +70,6 @@ describe("chunkContent", () => {
     const loneSurrogateRe =
       /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 
-    // Place a 2-code-unit emoji ("🚀" = \uD83D\uDE80) straddling index 23_999..24_000 (default bodyLimit = 24_000).
     const boundaryEmoji = `${"x".repeat(23_999)}🚀${"y".repeat(500)}`;
     const parts = chunkContent(boundaryEmoji);
     expect(parts.length).toBe(2);

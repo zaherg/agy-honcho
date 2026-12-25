@@ -920,7 +920,6 @@ describe("agy-honcho stdio MCP server", () => {
     const client = spawnClient(sandbox);
     await client.initialize();
 
-    // Rejects workspace change without confirm: true
     const rejectWs = await client.callTool("honcho_set_config", {
       field: "workspace",
       value: "new-ws",
@@ -928,7 +927,6 @@ describe("agy-honcho stdio MCP server", () => {
     expect(rejectWs.isError).toBe(true);
     expect(rejectWs.content[0].text).toContain("Confirmation required");
 
-    // Rejects baseUrl and dashboardUrl via schema validation
     for (const removedField of ["baseUrl", "dashboardUrl"]) {
       const rejected = await client.callTool("honcho_set_config", {
         field: removedField,
@@ -938,7 +936,6 @@ describe("agy-honcho stdio MCP server", () => {
       expect(rejected.isError).toBe(true);
     }
 
-    // sessionStrategy accepts valid values without confirm and rejects invalid values
     const badStrategy = await client.callTool("honcho_set_config", {
       field: "sessionStrategy",
       value: "directory",
@@ -954,26 +951,22 @@ describe("agy-honcho stdio MCP server", () => {
     const afterStrategy = JSON.parse(readFileSync(sandbox.configPath, "utf8"));
     expect(afterStrategy.hosts.agy.sessionStrategy).toBe("per-directory");
 
-    // File must remain unchanged after rejected updates
     const afterReject = JSON.parse(readFileSync(sandbox.configPath, "utf8"));
     expect(afterReject.hosts.agy.workspace).toBe("test-ws");
     expect(afterReject.hosts.agy.baseUrl).toBe(baseUrl);
 
-    // Rejects invalid peerName
     const invalidPeer = await client.callTool("honcho_set_config", {
       field: "peerName",
       value: "bad peer!",
     });
     expect(invalidPeer.isError).toBe(true);
 
-    // Safe field update succeeds without confirm
     const setPeer = await client.callTool("honcho_set_config", {
       field: "peerName",
       value: "updated-user",
     });
     expect(setPeer.isError).toBeUndefined();
 
-    // Dangerous workspace update succeeds with confirm: true
     const setWs = await client.callTool("honcho_set_config", {
       field: "workspace",
       value: "confirmed-ws",
@@ -988,7 +981,6 @@ describe("agy-honcho stdio MCP server", () => {
     expect(updatedFile.hosts.agy.workspace).toBe("confirmed-ws");
     expect(updatedFile.hosts.agy.apiKey).toBe(TEST_SECRET);
 
-    // Refuses editing a field pinned by repo-local .honcho/config.json
     mkdirSync(join(sandbox.projectDir, ".honcho"), { recursive: true });
     writeFileSync(
       join(sandbox.projectDir, ".honcho", "config.json"),
@@ -1034,7 +1026,6 @@ describe("agy-honcho stdio MCP server", () => {
     const client = spawnClient(sandbox);
     await client.initialize();
 
-    // 1. Global userPeer.chat (default reasoning_level="medium", no target override)
     const globalRes = await client.callTool("honcho_chat", {
       query: "What editor do I prefer?",
     });
@@ -1051,7 +1042,6 @@ describe("agy-honcho stdio MCP server", () => {
       "medium",
     );
 
-    // 2. Scoped peer.chat (single string + array)
     mock.requests.length = 0;
     const singleScopedRes = await client.callTool("honcho_chat", {
       query: "Single scope check?",
@@ -1083,7 +1073,6 @@ describe("agy-honcho stdio MCP server", () => {
       "high",
     );
 
-    // 3. Workspace dialectic + 10,000 char clamping
     mock.requests.length = 0;
     const hugeQuery = "Q".repeat(12_500);
     const wsRes = await client.callTool("honcho_chat", {
@@ -1122,7 +1111,6 @@ describe("agy-honcho stdio MCP server", () => {
     const client = spawnClient(sandbox);
     await client.initialize();
 
-    // Workspace search with limit > 50 (clamped to 50)
     const searchRes = await client.callTool("honcho_search", {
       query: "TypeScript",
       limit: 120,
@@ -1153,7 +1141,6 @@ describe("agy-honcho stdio MCP server", () => {
       level: { in: ["deductive", "inductive", "contradiction"] },
     });
 
-    // Session scope without active conversationId under per-chat warns cleanly
     const noSessionRes = await client.callTool("honcho_search", {
       query: "TypeScript",
       scope: "session",
@@ -1161,7 +1148,6 @@ describe("agy-honcho stdio MCP server", () => {
     expect(noSessionRes.isError).toBe(true);
     expect(noSessionRes.content[0].text).toContain("no active session ID");
 
-    // 401 and 403 on conclusions query are both treated as empty list rather than crashing
     mock.setConclusionsUnauthorized(true);
     const scoped401Res = await client.callTool("honcho_search", {
       query: "TypeScript",
@@ -1178,7 +1164,6 @@ describe("agy-honcho stdio MCP server", () => {
     expect(scoped403Res.content[0].text).toContain("Derived conclusions (0):");
     expect(scoped403Res.content[0].text).toContain("Messages (1):");
 
-    // Session scope succeeds when AGY_CONVERSATION_ID provides an active session ID
     mock.setConclusionsUnauthorized(false);
     mock.requests.length = 0;
     const sessionClient = spawnClient(sandbox, {
@@ -1226,13 +1211,11 @@ describe("agy-honcho stdio MCP server", () => {
     const client = spawnClient(sandbox);
     await client.initialize();
 
-    // Empty conclusion rejected
     const emptyCreate = await client.callTool("honcho_create_conclusion", {
       content: "   \n  ",
     });
     expect(emptyCreate.isError).toBe(true);
 
-    // Secrets redacted before storing
     const createRes = await client.callTool("honcho_create_conclusion", {
       content: `Prefers key ${TEST_SECRET} and Bearer super-secret-bearer-token and ghp_abcdefghijklmnopqrstuvwxyz123456`,
       session_scoped: true,
@@ -1255,7 +1238,6 @@ describe("agy-honcho stdio MCP server", () => {
     expect(sentConclusions[0].session_id).toBe("repo-alpha");
     expect(sentConclusions[0].content).not.toContain(TEST_SECRET);
 
-    // List conclusions (clamps page < 1 and size > 50, uses DERIVED_ONLY)
     mock.requests.length = 0;
     const listRes = await client.callTool("honcho_list_conclusions", {
       page: 0,
@@ -1276,7 +1258,6 @@ describe("agy-honcho stdio MCP server", () => {
       level: { in: ["deductive", "inductive", "contradiction"] },
     });
 
-    // Query conclusions (clamps top_k > 50, uses DERIVED_ONLY)
     mock.requests.length = 0;
     const queryRes = await client.callTool("honcho_query_conclusions", {
       query: "TypeScript",
@@ -1287,7 +1268,6 @@ describe("agy-honcho stdio MCP server", () => {
     expect(queryRes.content[0].text).toContain("conc-derived-1");
     expect(queryRes.content[0].text).not.toContain("conc-explicit-1");
 
-    // Delete conclusion (rejects unsafe/empty id, deletes valid id)
     mock.requests.length = 0;
     for (const invalidId of [
       "../peers/victim",
@@ -1314,7 +1294,6 @@ describe("agy-honcho stdio MCP server", () => {
 
   test("unconfigured cloud endpoint and disabled local config behave gracefully", async () => {
     const sandbox = makeTempSandbox();
-    // No config file at all -> defaults to https://api.honcho.dev with auth.source = "none"
     const unconfiguredClient = spawnClient(sandbox);
     await unconfiguredClient.initialize();
 
@@ -1336,7 +1315,6 @@ describe("agy-honcho stdio MCP server", () => {
 
     await unconfiguredClient.close();
 
-    // Now write valid self-hosted global config, but disable via repo-local .honcho/config.json
     writeFileSync(
       sandbox.configPath,
       JSON.stringify({
@@ -1371,7 +1349,6 @@ describe("agy-honcho stdio MCP server", () => {
     expect(disabledChat.isError).toBe(true);
     expect(disabledChat.content[0].text).toContain("disabled");
 
-    // Verify activity log never stores raw secrets
     const logContents = readFileSync(sandbox.logPath, "utf8");
     expect(logContents.length).toBeGreaterThan(0);
     expect(logContents).not.toContain(TEST_SECRET);
@@ -1629,7 +1606,6 @@ describe("agy-honcho stdio MCP server", () => {
     expect(selfPayload.created).toBe(false);
     expect(selfPayload.placeholders).toEqual(["baseUrl", "apiKey"]);
 
-    // Existing real credentials are never overwritten.
     writeFileSync(
       sandbox.configPath,
       JSON.stringify({
@@ -1661,20 +1637,17 @@ describe("agy-honcho stdio MCP server", () => {
     expect(afterPreserve.hosts.agy.apiKey).toBe(TEST_SECRET);
     expect(afterPreserve.hosts.agy.baseUrl).toBe(baseUrl);
 
-    // Invalid identifier fails cleanly.
     const badName = await client.callTool("honcho_setup", {
       workspace: "bad workspace!",
     });
     expect(badName.isError).toBe(true);
 
-    // Changing existing workspace via honcho_setup is blocked so honcho_set_config confirm gate holds.
     const wsBypass = await client.callTool("honcho_setup", {
       workspace: "sneaky-ws",
     });
     expect(wsBypass.isError).toBe(true);
     expect(wsBypass.content[0].text).toContain("honcho_set_config");
 
-    // Refuses self_hosted: true when a working Honcho Cloud API key is already configured.
     writeFileSync(
       sandbox.configPath,
       JSON.stringify({
@@ -1695,7 +1668,6 @@ describe("agy-honcho stdio MCP server", () => {
     expect(cloudSabotage.isError).toBe(true);
     expect(cloudSabotage.content[0].text).toContain("Honcho Cloud API key");
 
-    // Working self-hosted no-auth config stays untouched without adding a placeholder apiKey.
     writeFileSync(
       sandbox.configPath,
       JSON.stringify({
@@ -1719,7 +1691,6 @@ describe("agy-honcho stdio MCP server", () => {
     const afterNoAuth = JSON.parse(readFileSync(sandbox.configPath, "utf8")) as Record<string, any>;
     expect(afterNoAuth.hosts.agy.apiKey).toBeUndefined();
 
-    // Refuses setting a field pinned by repo-local .honcho/config.json.
     mkdirSync(join(sandbox.projectDir, ".honcho"), { recursive: true });
     writeFileSync(
       join(sandbox.projectDir, ".honcho", "config.json"),
@@ -1731,7 +1702,6 @@ describe("agy-honcho stdio MCP server", () => {
     expect(pinnedRes.isError).toBe(true);
     expect(pinnedRes.content[0].text).toContain("repo-local config");
 
-    // Corrupt JSON is refused without overwriting.
     writeFileSync(sandbox.configPath, "{broken", "utf8");
     const corrupt = await client.callTool("honcho_setup", {});
     expect(corrupt.isError).toBe(true);
@@ -1743,7 +1713,6 @@ describe("agy-honcho stdio MCP server", () => {
     const client = spawnClient(sandbox);
     await client.initialize();
 
-    // 1. Placeholder apiKey -> configValid: false, zero HTTP calls.
     writeFileSync(
       sandbox.configPath,
       JSON.stringify({
@@ -1770,7 +1739,6 @@ describe("agy-honcho stdio MCP server", () => {
     expect(phKeyReport.error).toContain("<YOUR_HONCHO_API_KEY>");
     expect(mock.requests).toHaveLength(0);
 
-    // 2. Placeholder baseUrl -> configValid: false, zero HTTP calls.
     writeFileSync(
       sandbox.configPath,
       JSON.stringify({
@@ -1797,7 +1765,6 @@ describe("agy-honcho stdio MCP server", () => {
     expect(phUrlReport.error).toContain("<YOUR_HONCHO_BASE_URL>");
     expect(mock.requests).toHaveLength(0);
 
-    // 3. Valid config -> configValid: true, connected: true, masked auth, read-only probe.
     writeFileSync(
       sandbox.configPath,
       JSON.stringify({
@@ -1876,7 +1843,6 @@ describe("agy-honcho stdio MCP server", () => {
     activeClients.push(client);
     await client.initialize();
 
-    // 1. Without cwd, honcho_status flags PLUGIN_ROOT and avoids bogus "honcho" session name.
     const fallbackStatus = await client.callTool("honcho_status", {});
     expect(fallbackStatus.isError).toBeUndefined();
     const fallbackReport = JSON.parse(fallbackStatus.content[0].text) as {
@@ -1893,7 +1859,6 @@ describe("agy-honcho stdio MCP server", () => {
       fallbackReport.problems.some((p) => p.code === "mcp-cwd-plugin-root"),
     ).toBe(true);
 
-    // 2. Session-scoped search refuses to guess a session from PLUGIN_ROOT.
     const refusedSearch = await client.callTool("honcho_search", {
       query: "x",
       scope: "session",
@@ -1901,7 +1866,6 @@ describe("agy-honcho stdio MCP server", () => {
     expect(refusedSearch.isError).toBe(true);
     expect(refusedSearch.content[0].text).toContain("pass the active project directory as cwd");
 
-    // 3. Explicit cwd resolves against the project directory without warning.
     const projectStatus = await client.callTool("honcho_status", {
       cwd: sandbox.projectDir,
     });
@@ -1919,7 +1883,6 @@ describe("agy-honcho stdio MCP server", () => {
       projectReport.problems.some((p) => p.code === "mcp-cwd-plugin-root"),
     ).toBe(false);
 
-    // 4. Relative or nonexistent cwd is rejected.
     const relRes = await client.callTool("honcho_status", {
       cwd: "relative/path",
     });
@@ -1930,7 +1893,6 @@ describe("agy-honcho stdio MCP server", () => {
     });
     expect(missingRes.isError).toBe(true);
 
-    // 5. Invalid sessionStrategy fails config validation with zero HTTP calls.
     mock.requests.length = 0;
     writeFileSync(
       sandbox.configPath,
@@ -2037,7 +1999,6 @@ describe("agy-honcho stdio MCP server", () => {
       }),
     );
 
-    // 1. listRoots skips query/fragment/UNC/PLUGIN_ROOT roots and picks the next real workspace root.
     const rootsClient = new StdioMcpClient(
       {
         HOME: sandbox.home,
@@ -2070,7 +2031,6 @@ describe("agy-honcho stdio MCP server", () => {
     expect(rootsReport.session.resolvedName).toBe("repo-alpha");
     expect(rootsReport.problems.some((p) => p.code === "mcp-cwd-plugin-root")).toBe(false);
 
-    // 2. Non-roots client in PLUGIN_ROOT stays fast while exercising PLUGIN_ROOT guards.
     const pluginClient = new StdioMcpClient(
       {
         HOME: sandbox.home,
@@ -2085,7 +2045,6 @@ describe("agy-honcho stdio MCP server", () => {
     activeClients.push(pluginClient);
     await pluginClient.initialize();
 
-    // 3. Explicit args.cwd = PLUGIN_ROOT subdir still enforces cwdIsPluginRoot.
     const explicitPluginStatus = await pluginClient.callTool("honcho_status", {
       cwd: pluginSubDir,
     });
@@ -2097,13 +2056,11 @@ describe("agy-honcho stdio MCP server", () => {
     expect(expReport.session.scopes).toEqual([]);
     expect(expReport.problems.some((p) => p.code === "mcp-cwd-plugin-root")).toBe(true);
 
-    // 4. validateCwdArg rejects file path, whitespace, NUL, and UNC (including mixed-slash) paths.
     for (const badCwd of [dummyFile, "   ", `${sandbox.projectDir}\0bad`, "\\\\host\\share", "\\/host/share"]) {
       const badRes = await pluginClient.callTool("honcho_status", { cwd: badCwd });
       expect(badRes.isError).toBe(true);
     }
 
-    // 5. honcho_get_config omits scopes at PLUGIN_ROOT and warns.
     const cfgAtPlugin = await pluginClient.callTool("honcho_get_config", {});
     const cfgPayload = JSON.parse(cfgAtPlugin.content[0].text) as {
       scopes: string[];
@@ -2114,7 +2071,6 @@ describe("agy-honcho stdio MCP server", () => {
     expect(cfgPayload.resolvedSessionName).toBeNull();
     expect(cfgPayload.problems.some((p) => p.code === "mcp-cwd-plugin-root")).toBe(true);
 
-    // 6. honcho_create_conclusion(session_scoped: true) refuses at PLUGIN_ROOT.
     const refusedConc = await pluginClient.callTool("honcho_create_conclusion", {
       content: "Test fact",
       session_scoped: true,
@@ -2122,7 +2078,6 @@ describe("agy-honcho stdio MCP server", () => {
     expect(refusedConc.isError).toBe(true);
     expect(refusedConc.content[0].text).toContain("pass the active project directory as cwd");
 
-    // 7. honcho_set_config and honcho_setup refuse at PLUGIN_ROOT, on local parseError, and on invalid strategies.
     const refusedSetPlugin = await pluginClient.callTool("honcho_set_config", {
       field: "sessionStrategy",
       value: "per-chat",
@@ -2164,7 +2119,6 @@ describe("agy-honcho stdio MCP server", () => {
     expect(refusedSetInvalid.isError).toBe(true);
     expect(refusedSetInvalid.content[0].text).toContain("repo-local config");
 
-    // 8. honcho_setup refuses invalid existing global sessionStrategy and sanitizes baseUrl.
     rmSync(join(sandbox.projectDir, ".honcho"), { recursive: true, force: true });
     writeFileSync(
       sandbox.configPath,
@@ -2242,14 +2196,12 @@ describe("agy-honcho stdio MCP server", () => {
       }),
     );
 
-    // 9. honcho_delete_conclusion rejects single ".".
     const refusedDot = await pluginClient.callTool("honcho_delete_conclusion", {
       id: ".",
       cwd: sandbox.projectDir,
     });
     expect(refusedDot.isError).toBe(true);
 
-    // 10. honcho_search(scope: "session") returns empty messages on true HTTP 404 without POST /sessions.
     mock.requests.length = 0;
     mock.setMissingSessionSearch("repo-alpha", true);
     try {

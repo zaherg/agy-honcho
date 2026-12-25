@@ -120,7 +120,6 @@ async function main(): Promise<void> {
     "utf8",
   );
 
-  // Duplicate-module check per output bundle via metafile.
   const duplicates: string[] = [];
   if (buildResult.metafile) {
     for (const [outputPath, outputInfo] of Object.entries(

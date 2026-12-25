@@ -197,10 +197,6 @@ function paginate<T>(items: T[], page = 1, size = 50) {
   };
 }
 
-/**
- * Start a local Honcho v3 HTTP mock server on `127.0.0.1` with configurable
- * latency, failure injection, and inspectable state.
- */
 export async function createMockHonchoServer(
   options: MockHonchoOptions = {},
 ): Promise<MockHonchoServer> {
@@ -365,7 +361,6 @@ export async function createMockHonchoServer(
         ? (body as Record<string, unknown>)
         : {};
 
-    // Workspaces
     if (method === "POST" && path === "/v3/workspaces") {
       const id = String(bodyObj.id ?? "default");
       const ws = {
@@ -410,13 +405,11 @@ export async function createMockHonchoServer(
       return;
     }
 
-    // Queue status
     if (method === "GET" && sub === "/queue/status") {
       sendJson(200, state.queueStatus);
       return;
     }
 
-    // Workspace search / chat
     if (method === "POST" && sub === "/search") {
       const q = String(bodyObj.query ?? "").toLowerCase();
       const limit = Number(bodyObj.limit ?? 10);
@@ -437,7 +430,6 @@ export async function createMockHonchoServer(
       return;
     }
 
-    // Peers
     if (method === "POST" && sub === "/peers") {
       const id = String(bodyObj.id ?? "user");
       const key = peerKey(wsId, id);
@@ -556,7 +548,6 @@ export async function createMockHonchoServer(
       }
     }
 
-    // Scopes
     if (method === "POST" && sub === "/scopes") {
       const id = String(bodyObj.id ?? "default");
       const entry = {
@@ -619,7 +610,6 @@ export async function createMockHonchoServer(
       }
     }
 
-    // Sessions
     if (method === "POST" && sub === "/sessions") {
       const id = String(bodyObj.id ?? "default");
       const key = sessionKey(wsId, id);
@@ -809,7 +799,6 @@ export async function createMockHonchoServer(
       }
     }
 
-    // Conclusions
     if (method === "POST" && sub === "/conclusions") {
       const rawList = Array.isArray(bodyObj.conclusions)
         ? (bodyObj.conclusions as Array<Record<string, unknown>>)

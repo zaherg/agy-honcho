@@ -144,7 +144,6 @@ export interface ProbeResult {
   scopedKey: boolean;
 }
 
-/** Extract numeric HTTP `status` from an error object, or `null` if absent. */
 export function getHttpStatus(err: unknown): number | null {
   if (typeof err === "object" && err !== null && "status" in err) {
     const status = (err as { status?: unknown }).status;

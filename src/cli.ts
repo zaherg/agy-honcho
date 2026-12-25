@@ -117,7 +117,6 @@ function defaultPluginRoot(env: Env, explicit?: string): string {
   if (explicit) return resolve(explicit);
   if (env.PLUGIN_ROOT) return resolve(env.PLUGIN_ROOT);
   const here = dirname(fileURLToPath(import.meta.url));
-  // Handles both src/cli.ts and bundled dist/cli.js.
   return resolve(here, "..");
 }
 
@@ -375,6 +374,17 @@ function emitStatus(
     lines.push(`[${p.severity}] ${p.code}: ${p.message}`);
   }
   io.stdout(`${lines.join("\n")}\n`);
+}
+
+function loadGlobalBaselineConfig(env: Env, home: string): HonchoAgyConfig {
+  const baselineEnv: Env = {
+    HOME: env.HOME,
+    USERPROFILE: env.USERPROFILE,
+    USER: env.USER,
+    USERNAME: env.USERNAME,
+    HONCHO_CONFIG_PATH: env.HONCHO_CONFIG_PATH,
+  };
+  return loadConfig({ cwd: home, env: baselineEnv, home });
 }
 
 async function handleSetup(
@@ -638,15 +648,7 @@ async function handleSetup(
     patch.apiKey = providedApiKey;
   }
 
-  // Resolve baseline from global hosts.agy only so repo-local configs and ambient HONCHO_* overrides never skew global setup.
-  const baselineEnv: Env = {
-    HOME: env.HOME,
-    USERPROFILE: env.USERPROFILE,
-    USER: env.USER,
-    USERNAME: env.USERNAME,
-    HONCHO_CONFIG_PATH: env.HONCHO_CONFIG_PATH,
-  };
-  const current = loadConfig({ cwd: home, env: baselineEnv, home });
+  const current = loadGlobalBaselineConfig(env, home);
   const targetBaseUrl = patch.baseUrl ?? current.baseUrl;
   if (isPlaceholderValue(targetBaseUrl)) {
     io.stderr(
@@ -1112,9 +1114,7 @@ async function handleDoctor(
       if (/honcho-memory/i.test(content)) {
         legacyDetected = true;
       }
-    } catch {
-      // Read-only check; ignore unreadable hooks.json.
-    }
+    } catch {}
   }
   if (legacyDetected) {
     checks.push({

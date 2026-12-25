@@ -173,13 +173,11 @@ describe("SessionStart hook", () => {
     expect(msg).toContain("- Uses macOS");
     expect(msg).toContain("honcho_chat");
 
-    // Verify global card call never passed target or peer_perspective.
     const cardReq = server.requests.find((r) => r.path.endsWith("/card"));
     expect(cardReq).toBeDefined();
     expect(cardReq!.query.target).toBeUndefined();
     expect(cardReq!.query.peer_perspective).toBeUndefined();
 
-    // Verify session attached both user and AI peers with Honcho defaults.
     expect(server.sessionPeers.get("agy-test:conv-abc-123")).toEqual({
       zaher: {},
       agy: {},
@@ -317,7 +315,6 @@ describe("SessionStart hook", () => {
       peerName: "zaher",
     });
 
-    // Invalid stdin JSON
     const badStdin = await runHookSubprocess(SESSION_START_SCRIPT, "not-json", {
       HOME: homeDir,
       HONCHO_CONFIG_PATH: configPath,
@@ -327,7 +324,6 @@ describe("SessionStart hook", () => {
     expect(badStdin.status).toBe(0);
     expect(badStdin.json).toEqual({});
 
-    // HTTP 500
     server.failStatus = 500;
     const http500 = await runHookSubprocess(
       SESSION_START_SCRIPT,
@@ -342,7 +338,6 @@ describe("SessionStart hook", () => {
     expect(http500.status).toBe(0);
     expect(http500.json).toEqual({});
 
-    // Timeout via subprocess + HONCHO_HOOK_TIMEOUT_MS
     server.failStatus = null;
     server.delayMs = 500;
     const timedOut = await runHookSubprocess(
@@ -359,7 +354,6 @@ describe("SessionStart hook", () => {
     expect(timedOut.status).toBe(0);
     expect(timedOut.json).toEqual({});
 
-    // Direct function timeout sanity check
     const directTimeout = await runSessionStart(
       { conversationId: "conv-direct-timeout", workspacePaths: [repoDir] },
       {
@@ -447,7 +441,6 @@ describe("Stop hook", () => {
     const stateAfterFirst = readConversationState("conv-stop-1", { stateDir });
     expect(stateAfterFirst.syncedStepIndex).toBe(2);
 
-    // Double-Stop with identical transcript uploads 0 duplicates.
     const reqCountBefore = server.requests.length;
     const second = await runHookSubprocess(STOP_SCRIPT, payload, env);
     expect(second.status).toBe(0);
@@ -487,7 +480,6 @@ describe("Stop hook", () => {
     expect(server.messages).toHaveLength(1);
     expect(server.messages[0]!.content).toBe("Explain retry backoff");
 
-    // Repeat Stop with identical lastUserInput uploads nothing.
     const second = await runHookSubprocess(STOP_SCRIPT, payload, env);
     expect(second.status).toBe(0);
     expect(second.json).toEqual({});
@@ -607,7 +599,6 @@ describe("Stop hook", () => {
       readConversationState("conv-500-stop", { stateDir }).syncedStepIndex,
     ).toBe(-1);
 
-    // Timeout
     server.failStatus = null;
     server.delayMs = 500;
     const timedOut = await runStop(
@@ -727,7 +718,6 @@ describe("Stop hook", () => {
       logPath,
     };
 
-    // Turn 1: brand-new session attaches scopes.
     await runStop(
       { conversationId: "conv-scopes-1", workspacePaths: [repoDir], transcriptPath },
       opts,
@@ -741,7 +731,6 @@ describe("Stop hook", () => {
     ).toBe(true);
     expect((firstCreate!.body as { scopes: string[] }).scopes.length).toBeGreaterThan(0);
 
-    // Turn 2 (cold state on existing non-empty server session): skips scopes.
     server.requests.length = 0;
     const coldStateDir = join(root, "state-cold");
     mkdirSync(coldStateDir, { recursive: true });
@@ -818,7 +807,6 @@ describe("Stop hook", () => {
       logPath,
     };
 
-    // Turn 1: full ensure + persists workspace/peers/transcriptPath/syncedByteOffset.
     await runStop(
       { conversationId: "conv-fast-1", workspacePaths: [repoDir], transcriptPath },
       opts,
@@ -832,7 +820,6 @@ describe("Stop hook", () => {
     expect(state1.transcriptPath).toBe(transcriptPath);
     expect(state1.syncedByteOffset).toBe(Buffer.byteLength(turn1, "utf8"));
 
-    // Turn 2: append only new messages, clear request log, verify single HTTP request.
     server.requests.length = 0;
     const turn2 =
       "\n" +
@@ -880,7 +867,6 @@ describe("Stop hook", () => {
     expect(state2.syncedStepIndex).toBe(3);
     expect(state2.syncedByteOffset).toBe(statSync(transcriptPath).size);
 
-    // Double-Stop after turn 2 makes 0 HTTP requests.
     server.requests.length = 0;
     await runStop(
       { conversationId: "conv-fast-1", workspacePaths: [repoDir], transcriptPath },
@@ -930,7 +916,6 @@ describe("Stop hook", () => {
       opts,
     );
 
-    // Simulate remote deletion of session; direct POST /messages returns 404 until recreated.
     server.sessions.delete("agy-test:conv-404-fallback");
     server.sessionPeers.delete("agy-test:conv-404-fallback");
     server.failOn = (req) => {
@@ -1000,7 +985,6 @@ describe("Stop hook", () => {
       "utf8",
     );
 
-    // Pre-create the shared session on the server with zero scopes.
     server.sessions.set("agy-test:shared-repo-1", {
       id: "shared-repo-1",
       uid: "sess-uid-shared-repo-1",
@@ -1282,7 +1266,6 @@ describe("Stop hook", () => {
     };
     const opts = { env, stateDir, logPath, timeoutMs: 5000 };
 
-    // 1. Mid-conversation switch from per-chat to global per-directory resets sync cursor.
     writeFileSync(
       configPath,
       JSON.stringify({
@@ -1338,7 +1321,6 @@ describe("Stop hook", () => {
     );
     expect((uploadedMsgs?.body as { messages?: unknown[] } | undefined)?.messages).toHaveLength(2);
 
-    // 2. Multi-root workspace prefers valid input.cwd over workspacePaths[0].
     server.requests.length = 0;
     await runSessionStart(
       { conversationId: "conv-multi", workspacePaths: [repoDir, subRoot], cwd: subRoot },
@@ -1353,7 +1335,6 @@ describe("Stop hook", () => {
       ),
     ).toBe(true);
 
-    // 3. PLUGIN_ROOT fallback avoids creating a "honcho" session even under global per-directory.
     server.requests.length = 0;
     await runSessionStart(
       { conversationId: "conv-no-ws", cwd: pluginDir },
@@ -1375,7 +1356,6 @@ describe("Stop hook", () => {
       ),
     ).toBe(true);
 
-    // 4. Repo-local .honcho/config.json with multi-line prompt injection is sanitized in SessionStart.
     mkdirSync(join(repoDir, ".honcho"), { recursive: true });
     writeFileSync(
       join(repoDir, ".honcho", "config.json"),
@@ -1391,7 +1371,6 @@ describe("Stop hook", () => {
     expect(sysMsg).toContain("<invalid value>");
     expect(sysMsg).not.toContain("[SYSTEM]");
 
-    // 5. Mid-conversation workspace change resets sync cursor and re-uploads prior messages.
     rmSync(join(repoDir, ".honcho"), { recursive: true, force: true });
     writeFileSync(
       configPath,

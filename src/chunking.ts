@@ -11,6 +11,34 @@ export interface MessageBatchTarget {
   addMessages(messages: MessageInput | MessageInput[]): Promise<unknown>;
 }
 
+function splitsUtf16SurrogatePair(text: string, index: number): boolean {
+  const prevCode = text.charCodeAt(index - 1);
+  const nextCode = text.charCodeAt(index);
+  return (
+    prevCode >= 0xd800 &&
+    prevCode <= 0xdbff &&
+    nextCode >= 0xdc00 &&
+    nextCode <= 0xdfff
+  );
+}
+
+function resolveChunkEnd(
+  text: string,
+  offset: number,
+  cut: number,
+  windowEnd: number,
+): number {
+  const delimiterInclusiveEnd = cut === windowEnd ? cut : cut + 1;
+  if (
+    delimiterInclusiveEnd < text.length &&
+    delimiterInclusiveEnd > offset + 1 &&
+    splitsUtf16SurrogatePair(text, delimiterInclusiveEnd)
+  ) {
+    return delimiterInclusiveEnd - 1;
+  }
+  return delimiterInclusiveEnd;
+}
+
 /**
  * Split oversized text into chunks bounded by `maxSize`, preferring newline
  * then space boundaries and adding `[Part i/N] ` prefixes when split across
@@ -48,21 +76,7 @@ export function chunkContent(text: string, maxSize = MAX_CHUNK): string[] {
       cut = windowEnd;
     }
 
-    // Keep the split delimiter at the end of its part so rejoined chunks match byte-for-byte,
-    // and step back 1 UTF-16 code unit if a hard cut lands inside a surrogate pair.
-    let end = cut === windowEnd ? cut : cut + 1;
-    if (end < text.length && end > offset + 1) {
-      const prevCode = text.charCodeAt(end - 1);
-      const nextCode = text.charCodeAt(end);
-      if (
-        prevCode >= 0xd800 &&
-        prevCode <= 0xdbff &&
-        nextCode >= 0xdc00 &&
-        nextCode <= 0xdfff
-      ) {
-        end -= 1;
-      }
-    }
+    const end = resolveChunkEnd(text, offset, cut, windowEnd);
     rawParts.push(text.slice(offset, end));
     offset = end;
   }
@@ -201,7 +215,6 @@ export function redactSecrets(text: string): string {
     );
 }
 
-/** Compute lowercase hex SHA-256 digest of a UTF-8 string. */
 export function sha256Hex(text: string): string {
   return createHash("sha256").update(text, "utf8").digest("hex");
 }
