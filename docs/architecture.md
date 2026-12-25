@@ -63,7 +63,7 @@ dist/hooks/stop.js
 ### SessionStart flow
 
 1. Antigravity passes camelCase protojson metadata on `stdin` and expects strict protojson on `stdout`.
-2. `session-start.ts` resolves the working directory from `workspacePaths[0]` or `cwd` and loads cascaded configuration.
+2. `session-start.ts` resolves the working directory via `resolveHookCwd` (preferring a valid `cwd` inside `workspacePaths` before `workspacePaths[0]`) and loads cascaded configuration.
 To compute `[repoName, shortHostname]` scopes, `getRepoName` checks `findNearestGitRoot` and skips spawning `git` when `.git` is a standard directory or when the directory sits outside a Git repository.
 It falls back to `git rev-parse --git-common-dir` only for linked worktrees, submodules, and bare repositories.
 3. `session-start.ts` skips `POST /v3/workspaces` in steady state and runs `ensureWorkspaceAndPeers`, optional `prefetchSessionForScopes`, and `directUserPeer.getCard()` in parallel during Wave 1.

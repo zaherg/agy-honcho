@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -36,6 +37,7 @@ interface MockServerOptions {
   expectedToken?: string;
   scopedKey401?: boolean;
   uncreatedWorkspace404?: boolean;
+  failMessageSubstring?: string;
   serverError?: boolean;
   conclusionTotal?: number;
 }
@@ -154,6 +156,12 @@ function startMockHonchoServer(initialOpts: MockServerOptions = {}): MockServerH
             created_at?: string;
           }>;
         };
+        if (
+          opts.failMessageSubstring &&
+          body.messages.some((m) => m.content.includes(opts.failMessageSubstring!))
+        ) {
+          return Response.json({ detail: "poisoned message" }, { status: 400 });
+        }
         const created = body.messages.map((m) => {
           msgSeq += 1;
           messages.push({
@@ -1535,5 +1543,87 @@ describe("cli subcommands", () => {
       },
     });
     expect(badPathStatus.connected).toBe(false);
+
+    // 7. cli setup ignores ambient HONCHO_BASE_URL and HONCHO_WORKSPACE when probing global baseline.
+    const ambientSetup = await runCliCaptured(
+      ["setup", "--api-key-stdin", "--json"],
+      {
+        env: {
+          ...freshEnv,
+          HONCHO_BASE_URL: "http://127.0.0.1:1",
+          HONCHO_WORKSPACE: "poisoned-env-ws",
+        },
+        cwd: root,
+        stdinText: "hch-first-time-secret-999\n",
+      },
+    );
+    expect(ambientSetup.code).toBe(0);
+    const ambientSetupJson = JSON.parse(ambientSetup.stdout) as {
+      baseUrl: string;
+      workspace: string;
+      verified: boolean;
+    };
+    expect(ambientSetupJson.verified).toBe(true);
+    expect(ambientSetupJson.baseUrl).toBe(freshMock.baseUrl);
+    expect(ambientSetupJson.workspace).toBe("agy");
+
+    // 8. importTranscripts counts partial per-item uploads in summary.messagesUploaded.
+    const partialMock = startMockHonchoServer({
+      failMessageSubstring: "POISON_TURN",
+    });
+    activeServers.push(partialMock);
+    const partialCfgPath = join(home, ".honcho", "partial-config.json");
+    writeGlobalConfig(partialCfgPath, partialMock.baseUrl);
+    const partialSource = join(root, "partial-brain");
+    const partialState = join(root, "partial-state");
+    writeTranscriptLines(
+      join(partialSource, "conv-partial", ".system_generated", "logs", "transcript.jsonl"),
+      [
+        { stepIndex: 0, type: "USER_INPUT", source: "USER_EXPLICIT", content: "Clean turn one" },
+        { stepIndex: 1, type: "USER_INPUT", source: "USER_EXPLICIT", content: "POISON_TURN two" },
+      ],
+    );
+    const partialSummary = await importTranscripts({
+      dryRun: false,
+      source: partialSource,
+      stateDir: partialState,
+      cwd: root,
+      home,
+      env: { HOME: home, HONCHO_CONFIG_PATH: partialCfgPath, PLUGIN_DATA: partialState },
+    });
+    expect(partialSummary.entries[0]?.status).toBe("error");
+    expect(partialSummary.entries[0]?.messagesUploaded).toBe(1);
+    expect(partialSummary.messagesUploaded).toBe(1);
+
+    // 9. scripts/run-js.sh discovers fixed version-manager shim (~/.volta/bin/node) under empty PATH.
+    if (
+      process.platform !== "win32" &&
+      !existsSync("/opt/homebrew/bin/bun") &&
+      !existsSync("/usr/local/bin/bun")
+    ) {
+      const shimHome = join(root, "shim-home");
+      const voltaBin = join(shimHome, ".volta", "bin");
+      mkdirSync(voltaBin, { recursive: true });
+      const fakeNode = join(voltaBin, "node");
+      writeFileSync(
+        fakeNode,
+        "#!/bin/sh\nprintf 'volta-shim:%s\\n' \"$1\"\n",
+        "utf8",
+      );
+      chmodSync(fakeNode, 0o755);
+      const repoRoot = join(import.meta.dir, "..");
+      const shimOut = execFileSync(
+        "/bin/sh",
+        [join(repoRoot, "scripts", "run-js.sh"), "hello-script.js"],
+        {
+          env: {
+            HOME: shimHome,
+            PATH: "",
+          },
+          encoding: "utf8",
+        },
+      );
+      expect(shimOut.trim()).toBe("volta-shim:hello-script.js");
+    }
   });
 });

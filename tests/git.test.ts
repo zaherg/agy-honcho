@@ -82,6 +82,18 @@ describe("git.ts", () => {
     expect(statSync(join(worktree, ".git")).isFile()).toBe(true);
     expect(getRepoName(worktree)).toBe("primary-repo");
     expect(getRepoName(nested)).toBe("primary-repo");
+
+    const decoy = join(root, "decoy-repo");
+    mkdirSync(decoy, { recursive: true });
+    execFileSync("git", ["init", "-q"], { cwd: decoy });
+    const prevGitDir = process.env.GIT_DIR;
+    process.env.GIT_DIR = join(decoy, ".git");
+    try {
+      expect(getRepoName(worktree)).toBe("primary-repo");
+    } finally {
+      if (prevGitDir === undefined) delete process.env.GIT_DIR;
+      else process.env.GIT_DIR = prevGitDir;
+    }
   });
 
   test("non-git directory returns sanitized directory basename without spawning git", () => {

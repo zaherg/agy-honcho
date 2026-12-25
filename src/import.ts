@@ -614,6 +614,7 @@ export async function importTranscripts(
       );
 
       if (itemErrors.length > 0) {
+        messagesUploaded += uploaded;
         const reason = itemErrors.join("; ");
         errors.push(`${item.conversationId}: ${reason}`);
         entries.push({

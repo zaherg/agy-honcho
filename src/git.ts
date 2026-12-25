@@ -7,6 +7,23 @@ const GIT_TIMEOUT_MS = 3000;
 const MAX_PART_LENGTH = 200;
 
 /**
+ * Build a sanitized `git` subprocess environment with `GIT_*`, `LANGUAGE`, and
+ * `LC_ALL` overrides stripped case-insensitively and `LC_ALL` pinned to `"C"`.
+ */
+export function buildSafeGitEnv(): NodeJS.ProcessEnv {
+  const gitEnv: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    const upper = key.toUpperCase();
+    if (upper === "LANGUAGE" || upper === "LC_ALL" || upper.startsWith("GIT_")) {
+      continue;
+    }
+    gitEnv[key] = value;
+  }
+  gitEnv.LC_ALL = "C";
+  return gitEnv;
+}
+
+/**
  * Normalize an arbitrary string into a valid Honcho identifier segment matching
  * `[A-Za-z0-9_-]`, falling back to `"default"` when empty.
  */
@@ -53,6 +70,7 @@ export function getRepoName(cwd: string): string {
         encoding: "utf8",
         timeout: GIT_TIMEOUT_MS,
         stdio: ["ignore", "pipe", "ignore"],
+        env: buildSafeGitEnv(),
       },
     ).trim();
 

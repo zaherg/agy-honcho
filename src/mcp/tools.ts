@@ -378,10 +378,8 @@ function formatError(err: unknown): string {
 
 function isUnauthorizedError(err: unknown): boolean {
   if (err instanceof AuthenticationError) return true;
-  if (err && typeof err === "object" && "status" in err) {
-    return (err as { status?: unknown }).status === 401;
-  }
-  return false;
+  const status = getHttpStatus(err);
+  return status === 401 || status === 403;
 }
 
 function checkNetworkConfigReady(config: HonchoAgyConfig): string | null {

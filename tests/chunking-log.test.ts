@@ -107,6 +107,8 @@ describe("JSONL log rotation", () => {
     logger.error(`Failed with ${secret}`, new Error(`err ${secret}`), {
       circular,
     });
+    const nullProtoErr = Object.create(null) as Record<string, unknown>;
+    expect(() => logger.error("Null-prototype error", nullProtoErr)).not.toThrow();
 
     const raw = readFileSync(logPath, "utf8");
     expect(raw).not.toContain(secret);
@@ -116,7 +118,7 @@ describe("JSONL log rotation", () => {
       .trim()
       .split("\n")
       .map((line) => JSON.parse(line) as Record<string, any>);
-    expect(entries).toHaveLength(3);
+    expect(entries).toHaveLength(4);
     expect(entries[0]!.level).toBe("info");
     expect(entries[0]!.event).toBe("Used [REDACTED_API_KEY]");
     expect(entries[0]!.nested.header).toBe("Bearer [REDACTED]");
@@ -126,6 +128,8 @@ describe("JSONL log rotation", () => {
     expect(entries[2]!.level).toBe("error");
     expect(entries[2]!.error).toBe("err [REDACTED_API_KEY]");
     expect(entries[2]!.circular.self).toBe("[Circular]");
+    expect(entries[3]!.level).toBe("error");
+    expect(entries[3]!.error).toBe("[unstringifiable error]");
 
     if (process.platform !== "win32") {
       expect(statSync(logPath).mode & 0o777).toBe(0o600);

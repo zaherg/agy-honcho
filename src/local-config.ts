@@ -22,7 +22,12 @@ import {
   sep,
 } from "node:path";
 import { redactSecrets } from "./chunking.js";
-import { findNearestGitRoot, getRepoName, sanitizeSessionPart } from "./git.js";
+import {
+  buildSafeGitEnv,
+  findNearestGitRoot,
+  getRepoName,
+  sanitizeSessionPart,
+} from "./git.js";
 import {
   isSessionStrategy,
   type LocalContext,
@@ -396,19 +401,6 @@ function getExecErrorDetails(err: unknown): { status: number | null; stderr: str
     stderr = rec.stderr.toString("utf8");
   }
   return { status, stderr };
-}
-
-function buildSafeGitEnv(): NodeJS.ProcessEnv {
-  const gitEnv: NodeJS.ProcessEnv = {};
-  for (const [key, value] of Object.entries(process.env)) {
-    const upper = key.toUpperCase();
-    if (upper === "LANGUAGE" || upper === "LC_ALL" || upper.startsWith("GIT_")) {
-      continue;
-    }
-    gitEnv[key] = value;
-  }
-  gitEnv.LC_ALL = "C";
-  return gitEnv;
 }
 
 /**

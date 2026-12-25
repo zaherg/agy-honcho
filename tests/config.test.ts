@@ -1385,5 +1385,37 @@ describe("config.ts", () => {
     const badDashCfg = loadConfig({ cwd: badDashRepo, home, env });
     expect(badDashCfg.dashboardUrl).toBe("ftp://bad.example.com");
     expect(dashboardSessionUrl(badDashCfg, "sess-1")).toBe("");
+
+    // 18. Whitespace-only HONCHO_WORKSPACE / HONCHO_AI_PEER fall back to "agy", and baseUrl diagnostics attribute true source.
+    const wsFallbackCfg = loadConfig({
+      cwd: dir,
+      home: dir,
+      env: {
+        HOME: dir,
+        HONCHO_CONFIG_PATH: join(dir, "nonexistent-ws.json"),
+        HONCHO_WORKSPACE: "   ",
+        HONCHO_AI_PEER: "   ",
+        HONCHO_BASE_URL: PLACEHOLDER_BASE_URL,
+      },
+    });
+    expect(wsFallbackCfg.workspace).toBe("agy");
+    expect(wsFallbackCfg.aiPeer).toBe("agy");
+    expect(wsFallbackCfg.problems.some((p) => p.code === "invalid-name")).toBe(false);
+    const envPhProb = wsFallbackCfg.problems.find(
+      (p) => p.code === "placeholder-base-url",
+    );
+    expect(envPhProb?.path).toBe("HONCHO_BASE_URL");
+    expect(envPhProb?.message).toContain("HONCHO_BASE_URL");
+
+    const localBadUrlRepo = join(home, "local-bad-url");
+    mkdirSync(join(localBadUrlRepo, ".honcho"), { recursive: true });
+    const localBadUrlFile = join(localBadUrlRepo, ".honcho", "config.json");
+    writeFileSync(localBadUrlFile, JSON.stringify({ baseUrl: "ftp://bad.local" }));
+    const localBadUrlCfg = loadConfig({ cwd: localBadUrlRepo, home, env });
+    const localBadProb = localBadUrlCfg.problems.find(
+      (p) => p.code === "invalid-base-url",
+    );
+    expect(localBadProb?.path).toBe(localBadUrlFile);
+    expect(localBadProb?.message).toContain(localBadUrlFile);
   });
 });

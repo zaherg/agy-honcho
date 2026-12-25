@@ -92,7 +92,7 @@ function createMockHonchoServer() {
   ];
 
   let nextConclusionSeq = 1;
-  let forceConclusionsUnauthorized = false;
+  let forceConclusionsUnauthorized: boolean | 401 | 403 = false;
   let chatFault: { status: number; message: string } | null = null;
   const missingSessionSearchIds = new Set<string>();
 
@@ -340,7 +340,11 @@ function createMockHonchoServer() {
     );
     if (method === "POST" && concQueryMatch) {
       if (forceConclusionsUnauthorized) {
-        sendJson(res, 401, { message: "Scoped key cannot query conclusions" });
+        const code =
+          typeof forceConclusionsUnauthorized === "number"
+            ? forceConclusionsUnauthorized
+            : 401;
+        sendJson(res, code, { message: "Scoped key cannot query conclusions" });
         return;
       }
       const b = (body ?? {}) as {
@@ -395,7 +399,7 @@ function createMockHonchoServer() {
     server,
     requests,
     conclusions,
-    setConclusionsUnauthorized(value: boolean) {
+    setConclusionsUnauthorized(value: boolean | 401 | 403) {
       forceConclusionsUnauthorized = value;
     },
     setChatFault(fault: { status: number; message: string } | null) {
@@ -1157,7 +1161,7 @@ describe("agy-honcho stdio MCP server", () => {
     expect(noSessionRes.isError).toBe(true);
     expect(noSessionRes.content[0].text).toContain("no active session ID");
 
-    // 401 on conclusions query is treated as empty list rather than crashing
+    // 401 and 403 on conclusions query are both treated as empty list rather than crashing
     mock.setConclusionsUnauthorized(true);
     const scoped401Res = await client.callTool("honcho_search", {
       query: "TypeScript",
@@ -1165,6 +1169,14 @@ describe("agy-honcho stdio MCP server", () => {
     expect(scoped401Res.isError).toBeUndefined();
     expect(scoped401Res.content[0].text).toContain("Derived conclusions (0):");
     expect(scoped401Res.content[0].text).toContain("Messages (1):");
+
+    mock.setConclusionsUnauthorized(403);
+    const scoped403Res = await client.callTool("honcho_search", {
+      query: "TypeScript",
+    });
+    expect(scoped403Res.isError).toBeUndefined();
+    expect(scoped403Res.content[0].text).toContain("Derived conclusions (0):");
+    expect(scoped403Res.content[0].text).toContain("Messages (1):");
 
     // Session scope succeeds when AGY_CONVERSATION_ID provides an active session ID
     mock.setConclusionsUnauthorized(false);

@@ -250,6 +250,10 @@ function findExecutable(name: "node" | "bun", env: Env, home: string): string | 
     name === "node"
       ? [
           join(home, ".local", "share", "vite-plus", "bin"),
+          join(home, ".volta", "bin"),
+          join(home, ".local", "share", "mise", "shims"),
+          join(home, ".asdf", "shims"),
+          join(home, ".local", "share", "fnm", "aliases", "default", "bin"),
           "/opt/homebrew/bin",
           "/usr/local/bin",
         ]
@@ -634,8 +638,15 @@ async function handleSetup(
     patch.apiKey = providedApiKey;
   }
 
-  // Resolve baseline from global hosts.agy only so repo-local baseUrl never hijacks global setup.
-  const current = loadConfig({ cwd: home, env, home });
+  // Resolve baseline from global hosts.agy only so repo-local configs and ambient HONCHO_* overrides never skew global setup.
+  const baselineEnv: Env = {
+    HOME: env.HOME,
+    USERPROFILE: env.USERPROFILE,
+    USER: env.USER,
+    USERNAME: env.USERNAME,
+    HONCHO_CONFIG_PATH: env.HONCHO_CONFIG_PATH,
+  };
+  const current = loadConfig({ cwd: home, env: baselineEnv, home });
   const targetBaseUrl = patch.baseUrl ?? current.baseUrl;
   if (isPlaceholderValue(targetBaseUrl)) {
     io.stderr(

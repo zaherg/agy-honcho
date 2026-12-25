@@ -9,7 +9,6 @@ import {
   effectiveBlock,
   isCloud,
   normalizeBaseUrl,
-  resolveConfig,
   saveHost,
   suggestPeerName,
   type ConfigFile,
@@ -552,7 +551,7 @@ function parseRawSessionStrategy(raw: unknown): {
  * `baseUrl`, `sessionStrategy`, and `schemaVersion`.
  * Precedence: `HONCHO_*` env > repo-local `.honcho/config.json` > global
  * `~/.honcho/config.json` `hosts.agy` > defaults.
- * When repo-local config routes `baseUrl` to a different origin than the global
+ * When repo-local config routes `baseUrl` to a different server than the global
  * server, global credentials are never sent to that server.
  */
 export function loadConfig(opts: LoadConfigOptions = {}): HonchoAgyConfig {
@@ -563,16 +562,6 @@ export function loadConfig(opts: LoadConfigOptions = {}): HonchoAgyConfig {
 
   const { file: globalFile, parseError: globalParseError } =
     inspectRawConfigFile(path);
-
-  const coreResolved = resolveConfig(globalFile, {
-    host: AGY_HOST,
-    env,
-    defaults: {
-      workspace: AGY_HOST,
-      aiPeer: AGY_HOST,
-    },
-    legacy: agyHostOnlyReader,
-  });
 
   const block = effectiveBlock(
     globalFile,
@@ -619,12 +608,22 @@ export function loadConfig(opts: LoadConfigOptions = {}): HonchoAgyConfig {
   const localResolvedUrl: string | null = localUrlCheck?.ok
     ? localUrlCheck.url
     : null;
+  const envBaseUrlKey =
+    nonEmptyStr(env.HONCHO_BASE_URL) !== undefined
+      ? "HONCHO_BASE_URL"
+      : "HONCHO_URL";
   const baseUrlPick = pickFromCascade(
     envBaseUrl,
     localBaseUrl,
     globalBlockBaseUrl,
     DEFAULT_BASE_URL,
   );
+  const baseUrlSourcePath =
+    baseUrlPick.source === "env"
+      ? envBaseUrlKey
+      : baseUrlPick.source === "local"
+        ? (local.file ?? ".honcho/config.json")
+        : path;
   const baseUrlIsPlaceholder = isPlaceholderValue(baseUrlPick.value);
   let baseUrl: string;
   let cloud: boolean;
@@ -648,7 +647,7 @@ export function loadConfig(opts: LoadConfigOptions = {}): HonchoAgyConfig {
     nonEmptyStr(env.HONCHO_WORKSPACE),
     nonEmptyStr(local.settings.workspace),
     nonEmptyStr(block.workspace),
-    coreResolved.workspace || AGY_HOST,
+    AGY_HOST,
   );
 
   const peerNamePick = pickFromCascade(
@@ -662,7 +661,7 @@ export function loadConfig(opts: LoadConfigOptions = {}): HonchoAgyConfig {
     nonEmptyStr(env.HONCHO_AI_PEER),
     nonEmptyStr(local.settings.aiPeer),
     nonEmptyStr(block.aiPeer),
-    coreResolved.aiPeer || AGY_HOST,
+    AGY_HOST,
   );
 
   const invalidSessionStrategies: Array<{
@@ -831,6 +830,8 @@ export function loadConfig(opts: LoadConfigOptions = {}): HonchoAgyConfig {
     globalParseError,
     local,
     baseUrl,
+    baseUrlSource: baseUrlPick.source,
+    baseUrlSourcePath,
     baseUrlIsPlaceholder,
     baseUrlInvalidError,
     placeholderApiKeySource,
@@ -875,6 +876,8 @@ function collectProblems(args: {
   globalParseError: string | null;
   local: HonchoAgyConfig["local"];
   baseUrl: string;
+  baseUrlSource: SettingSource;
+  baseUrlSourcePath: string;
   baseUrlIsPlaceholder: boolean;
   baseUrlInvalidError: string | null;
   placeholderApiKeySource: string | null;
@@ -984,18 +987,28 @@ function collectProblems(args: {
   }
 
   if (args.baseUrlIsPlaceholder) {
+    const placeholderMsg =
+      args.baseUrlSource === "env"
+        ? `${args.baseUrlSourcePath} still contains placeholder "${args.baseUrl}"; export your self-hosted Honcho server URL or unset ${args.baseUrlSourcePath} for Honcho Cloud`
+        : args.baseUrlSource === "local"
+          ? `baseUrl in ${args.baseUrlSourcePath} still contains placeholder "${args.baseUrl}"; replace it with your self-hosted Honcho server URL or remove baseUrl`
+          : `hosts.${AGY_HOST}.baseUrl still contains placeholder "${args.baseUrl}"; replace it with your self-hosted Honcho server URL or remove baseUrl for Honcho Cloud`;
     problems.push({
       severity: "error",
       code: "placeholder-base-url",
-      path: args.path,
-      message: `hosts.${AGY_HOST}.baseUrl still contains placeholder "${args.baseUrl}"; replace it with your self-hosted Honcho server URL or remove baseUrl for Honcho Cloud`,
+      path: args.baseUrlSourcePath,
+      message: placeholderMsg,
     });
   } else if (args.baseUrlInvalidError) {
+    const invalidMsg =
+      args.baseUrlSource === "env" || args.baseUrlSource === "local"
+        ? `${args.baseUrlSourcePath}: ${args.baseUrlInvalidError}`
+        : args.baseUrlInvalidError;
     problems.push({
       severity: "error",
       code: "invalid-base-url",
-      path: args.path,
-      message: args.baseUrlInvalidError,
+      path: args.baseUrlSourcePath,
+      message: invalidMsg,
     });
   }
 

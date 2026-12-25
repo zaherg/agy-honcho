@@ -31,6 +31,10 @@ find_runtime() {
 
   for candidate in \
     "${HOME:+$HOME/.local/share/vite-plus/bin/node}" \
+    "${HOME:+$HOME/.volta/bin/node}" \
+    "${HOME:+$HOME/.local/share/mise/shims/node}" \
+    "${HOME:+$HOME/.asdf/shims/node}" \
+    "${HOME:+$HOME/.local/share/fnm/aliases/default/bin/node}" \
     "/opt/homebrew/bin/node" \
     "/usr/local/bin/node"
   do

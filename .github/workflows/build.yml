@@ -55,6 +55,24 @@ jobs:
           TMP="$(mktemp -d)"
           trap 'rm -rf "$TMP"' EXIT
           printf '{"schemaVersion":2,"hosts":{"agy":{"schemaVersion":2,"workspace":"ci-smoke","peerName":"ci-user","aiPeer":"agy","baseUrl":"http://127.0.0.1:8000"}}}\n' > "$TMP/config.json"
+          printf '{"schemaVersion":2,"hosts":{"agy":{"schemaVersion":2,"workspace":"ci-unconf","peerName":"ci-user","aiPeer":"agy"}}}\n' > "$TMP/unconf.json"
+          printf '{"conversationId":"ci-c1","workspacePaths":["%s"]}\n' "$TMP" \
+            | HONCHO_CONFIG_PATH="$TMP/unconf.json" PLUGIN_DATA="$TMP/state" HONCHO_LOG_PATH="$TMP/agy.log" node ./dist/hooks/session-start.js > "$TMP/start.json"
+          printf '{"conversationId":"ci-c1","workspacePaths":["%s"]}\n' "$TMP" \
+            | HONCHO_CONFIG_PATH="$TMP/unconf.json" PLUGIN_DATA="$TMP/state" HONCHO_LOG_PATH="$TMP/agy.log" node ./dist/hooks/stop.js > "$TMP/stop.json"
+          node -e '
+            const fs = require("node:fs");
+            const startOut = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+            const stopOut = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+            if (!Array.isArray(startOut.injectSteps) || startOut.injectSteps.length !== 1) {
+              console.error("unexpected session-start output:", startOut);
+              process.exit(1);
+            }
+            if (Object.keys(stopOut).length !== 0) {
+              console.error("unexpected stop output:", stopOut);
+              process.exit(1);
+            }
+          ' "$TMP/start.json" "$TMP/stop.json"
           HONCHO_CONFIG_PATH="$TMP/config.json" node ./dist/cli.js doctor --json > "$TMP/doctor.json"
           node -e '
             const fs = require("node:fs");

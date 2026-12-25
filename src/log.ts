@@ -157,6 +157,16 @@ export function logWarn(
   writeLogEntry("warn", message, meta, opts);
 }
 
+function safeErrorString(error: unknown): string | undefined {
+  if (error === undefined) return undefined;
+  if (error instanceof Error) return error.message;
+  try {
+    return String(error);
+  } catch {
+    return "[unstringifiable error]";
+  }
+}
+
 /** Append an error JSONL line to the rotating activity log. Never throws. */
 export function logError(
   message: string,
@@ -164,12 +174,7 @@ export function logError(
   meta?: Record<string, unknown>,
   opts: LogOptions = {},
 ): void {
-  const errText =
-    error instanceof Error
-      ? error.message
-      : error !== undefined
-        ? String(error)
-        : undefined;
+  const errText = safeErrorString(error);
   const mergedMeta =
     errText !== undefined ? { ...meta, error: errText } : meta;
   writeLogEntry("error", message, mergedMeta, opts);
