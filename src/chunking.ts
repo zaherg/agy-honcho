@@ -48,8 +48,21 @@ export function chunkContent(text: string, maxSize = MAX_CHUNK): string[] {
       cut = windowEnd;
     }
 
-    // Keep the split delimiter at the end of its part so rejoined chunks match byte-for-byte.
-    const end = cut === windowEnd ? cut : cut + 1;
+    // Keep the split delimiter at the end of its part so rejoined chunks match byte-for-byte,
+    // and step back 1 UTF-16 code unit if a hard cut lands inside a surrogate pair.
+    let end = cut === windowEnd ? cut : cut + 1;
+    if (end < text.length && end > offset + 1) {
+      const prevCode = text.charCodeAt(end - 1);
+      const nextCode = text.charCodeAt(end);
+      if (
+        prevCode >= 0xd800 &&
+        prevCode <= 0xdbff &&
+        nextCode >= 0xdc00 &&
+        nextCode <= 0xdfff
+      ) {
+        end -= 1;
+      }
+    }
     rawParts.push(text.slice(offset, end));
     offset = end;
   }

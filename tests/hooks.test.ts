@@ -1422,4 +1422,61 @@ describe("Stop hook", () => {
     );
     expect((wsTwoMsgs?.body as { messages?: unknown[] } | undefined)?.messages).toHaveLength(3);
   });
+
+  test("hook subprocesses exit promptly on hung connections without waiting for orphaned SDK retry timers", async () => {
+    const server = mockServer!;
+    const root = makeTempDir();
+    const { homeDir, repoDir, stateDir, configPath, logPath } =
+      makeSandboxPaths(root);
+    writeGlobalConfig(configPath, {
+      baseUrl: server.url,
+      workspace: "agy-hang",
+      peerName: "zaher",
+      aiPeer: "agy",
+    });
+    const transcriptPath = join(root, "hang-transcript.jsonl");
+    writeFileSync(
+      transcriptPath,
+      `${JSON.stringify({ stepIndex: 0, type: "USER_INPUT", source: "USER_EXPLICIT", content: "<USER_REQUEST>Hung network turn</USER_REQUEST>" })}\n`,
+    );
+
+    server.delayMs = 5000;
+    const t0Start = Date.now();
+    const hungStart = await runHookSubprocess(
+      SESSION_START_SCRIPT,
+      JSON.stringify({ conversationId: "conv-hang", workspacePaths: [repoDir] }),
+      {
+        HOME: homeDir,
+        HONCHO_CONFIG_PATH: configPath,
+        PLUGIN_DATA: stateDir,
+        HONCHO_LOG_PATH: logPath,
+        HONCHO_HOOK_TIMEOUT_MS: "2000",
+      },
+    );
+    const elapsedStart = Date.now() - t0Start;
+    expect(hungStart.status).toBe(0);
+    expect(hungStart.json).toEqual({});
+    expect(elapsedStart).toBeLessThan(3500);
+
+    const t0Stop = Date.now();
+    const hungStop = await runHookSubprocess(
+      STOP_SCRIPT,
+      JSON.stringify({
+        conversationId: "conv-hang",
+        workspacePaths: [repoDir],
+        transcriptPath,
+      }),
+      {
+        HOME: homeDir,
+        HONCHO_CONFIG_PATH: configPath,
+        PLUGIN_DATA: stateDir,
+        HONCHO_LOG_PATH: logPath,
+        HONCHO_HOOK_TIMEOUT_MS: "2000",
+      },
+    );
+    const elapsedStop = Date.now() - t0Stop;
+    expect(hungStop.status).toBe(0);
+    expect(hungStop.json).toEqual({});
+    expect(elapsedStop).toBeLessThan(3500);
+  }, 15_000);
 });

@@ -162,13 +162,18 @@ export async function runSessionStart(
         Boolean(config.local.settings.sessionName);
 
   try {
+    const reqTimeoutMs =
+      timeoutMs >= 2000
+        ? Math.max(500, Math.floor((timeoutMs - 700) / 2))
+        : Math.max(40, timeoutMs - 20);
+    const maxRetries = timeoutMs >= 2000 ? 1 : 0;
     const result = await withTimeout(
       (async () => {
         const { honcho } = await createHonchoClient(config, {
           env,
           model: input.modelName,
-          timeout: timeoutMs > 1000 ? timeoutMs - 500 : Math.max(50, timeoutMs - 20),
-          maxRetries: 1,
+          timeout: reqTimeoutMs,
+          maxRetries,
         });
 
         const hasScopes = scopes.some((s) => s.trim().length > 0);
@@ -283,6 +288,12 @@ export async function runSessionStart(
   }
 }
 
+function writeStdoutLine(line: string): Promise<void> {
+  return new Promise((resolve) => {
+    process.stdout.write(line, () => resolve());
+  });
+}
+
 /**
  * Stdin/stdout entrypoint for the AGY `SessionStart` lifecycle hook.
  * Always writes valid JSON (`AgySessionStartOutput`) and exits `0`.
@@ -292,16 +303,16 @@ export async function main(): Promise<void> {
     const raw = await readStdinText();
     const input = parseSessionStartInput(raw);
     if (!input) {
-      process.stdout.write("{}\n");
+      await writeStdoutLine("{}\n");
       process.exitCode = 0;
       return;
     }
 
     const output = await runSessionStart(input);
-    process.stdout.write(`${JSON.stringify(output)}\n`);
+    await writeStdoutLine(`${JSON.stringify(output)}\n`);
     process.exitCode = 0;
   } catch {
-    process.stdout.write("{}\n");
+    await writeStdoutLine("{}\n");
     process.exitCode = 0;
   }
 }

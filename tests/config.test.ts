@@ -1307,5 +1307,83 @@ describe("config.ts", () => {
     await expect(
       scaffoldAgySetup({ sessionStrategy: true as any, env: { ...env, HONCHO_CONFIG_PATH: credsUrlPath }, cwd: dir, path: credsUrlPath }),
     ).rejects.toThrow(/<non-string>/);
+
+    // 16. OS usernames with dots or spaces sanitize cleanly in scaffoldAgySetup and loadConfig.
+    const corpPath = join(dir, "corp-user.json");
+    const corpEnv = { HOME: dir, HONCHO_CONFIG_PATH: corpPath, USER: "jane.doe" };
+    const corpScaffold = await scaffoldAgySetup({
+      env: corpEnv,
+      cwd: dir,
+      path: corpPath,
+    });
+    expect(corpScaffold.peerName).toBe("jane-doe");
+    const corpLoaded = loadConfig({ cwd: dir, home: dir, env: corpEnv });
+    expect(corpLoaded.peerName).toBe("jane-doe");
+    expect(corpLoaded.problems.some((p) => p.code === "invalid-name")).toBe(false);
+
+    const winEnv = {
+      HOME: dir,
+      HONCHO_CONFIG_PATH: join(dir, "missing-win.json"),
+      USERNAME: "Jane Doe",
+    };
+    const winLoaded = loadConfig({ cwd: dir, home: dir, env: winEnv });
+    expect(winLoaded.peerName).toBe("Jane-Doe");
+    expect(winLoaded.problems.some((p) => p.code === "invalid-name")).toBe(false);
+
+    // 17. Uppercase HTTP(S) schemes, schemeless host:port/path, saveAgyHost HTTPS://, and invalid local dashboardUrl.
+    expect(validateHttpUrl("baseUrl", "HTTP://localhost:8000/")).toEqual({
+      ok: true,
+      url: "http://localhost:8000",
+    });
+    expect(validateHttpUrl("baseUrl", "HTTPS://api.honcho.dev/")).toEqual({
+      ok: true,
+      url: "https://api.honcho.dev",
+    });
+    expect(validateHttpUrl("baseUrl", "honcho.example.com:8000/")).toEqual({
+      ok: true,
+      url: "https://honcho.example.com:8000",
+    });
+    expect(validateHttpUrl("baseUrl", "honcho.example.com:8000/api/")).toEqual({
+      ok: true,
+      url: "https://honcho.example.com:8000/api",
+    });
+    expect(validateHttpUrl("baseUrl", "localhost:8000/v3")).toEqual({
+      ok: true,
+      url: "http://localhost:8000/v3",
+    });
+    expect(validateHttpUrl("baseUrl", "http:honcho.local:8000").ok).toBe(false);
+    expect(validateHttpUrl("baseUrl", "javascript:alert(1)").ok).toBe(false);
+
+    const upperCloudPath = join(dir, "upper-cloud.json");
+    writeFileSync(
+      upperCloudPath,
+      JSON.stringify({
+        schemaVersion: 2,
+        hosts: {
+          agy: {
+            schemaVersion: 2,
+            workspace: "ws",
+            apiKey: "hch-keep-cloud-key-123456",
+          },
+        },
+      }),
+    );
+    await saveAgyHost(
+      { baseUrl: "HTTPS://api.honcho.dev/" },
+      { env: { ...env, HONCHO_CONFIG_PATH: upperCloudPath }, path: upperCloudPath },
+    );
+    const upperSaved = JSON.parse(readFileSync(upperCloudPath, "utf8")) as Record<string, any>;
+    expect(upperSaved.hosts.agy.baseUrl).toBeUndefined();
+    expect(upperSaved.hosts.agy.apiKey).toBe("hch-keep-cloud-key-123456");
+
+    const badDashRepo = join(home, "bad-dash-repo");
+    mkdirSync(join(badDashRepo, ".honcho"), { recursive: true });
+    writeFileSync(
+      join(badDashRepo, ".honcho", "config.json"),
+      JSON.stringify({ dashboardUrl: "ftp://bad.example.com" }),
+    );
+    const badDashCfg = loadConfig({ cwd: badDashRepo, home, env });
+    expect(badDashCfg.dashboardUrl).toBe("ftp://bad.example.com");
+    expect(dashboardSessionUrl(badDashCfg, "sess-1")).toBe("");
   });
 });

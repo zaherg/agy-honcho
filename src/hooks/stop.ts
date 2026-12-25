@@ -303,7 +303,10 @@ export async function runStop(
 
   const timeoutMs = resolveTimeoutMs(opts.timeoutMs, env);
   const reqTimeoutMs =
-    timeoutMs > 1000 ? timeoutMs - 500 : Math.max(50, timeoutMs - 20);
+    timeoutMs >= 2000
+      ? Math.max(500, Math.floor((timeoutMs - 700) / 2))
+      : Math.max(40, timeoutMs - 20);
+  const maxRetries = timeoutMs >= 2000 ? 1 : 0;
 
   try {
     await withTimeout(
@@ -312,7 +315,7 @@ export async function runStop(
           env,
           model: input.modelName,
           timeout: reqTimeoutMs,
-          maxRetries: 1,
+          maxRetries,
         });
 
         const canUseFastPath =
@@ -411,6 +414,12 @@ export async function runStop(
   return {};
 }
 
+function writeStdoutLine(line: string): Promise<void> {
+  return new Promise((resolve) => {
+    process.stdout.write(line, () => resolve());
+  });
+}
+
 /**
  * Stdin/stdout entrypoint for the AGY `Stop` lifecycle hook.
  * Always writes `{}` and exits `0` so stopping is never blocked.
@@ -425,6 +434,6 @@ export async function main(): Promise<void> {
   } catch {
     // Fail open: Stop hooks must never block conversation termination.
   }
-  process.stdout.write("{}\n");
+  await writeStdoutLine("{}\n");
   process.exitCode = 0;
 }

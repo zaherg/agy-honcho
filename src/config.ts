@@ -127,14 +127,35 @@ export const agyHostOnlyReader: LegacyReader = (file, host) => {
   };
 };
 
+function sanitizeInferredPeerName(raw: unknown): string | undefined {
+  const trimmed = nonEmptyStr(raw);
+  if (!trimmed) return undefined;
+  const cleaned = trimmed
+    .replace(/[^a-zA-Z0-9_-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 200)
+    .replace(/-+$/g, "");
+  return cleaned || undefined;
+}
+
 function defaultOsUsername(env: Env): string {
+  const envCandidate =
+    sanitizeInferredPeerName(env.USER) ??
+    sanitizeInferredPeerName(env.USERNAME);
+  if (envCandidate) return envCandidate;
   try {
-    const name = userInfo().username;
-    if (name && name.trim()) return name.trim();
+    const infoCandidate = sanitizeInferredPeerName(userInfo().username);
+    if (infoCandidate) return infoCandidate;
   } catch {
     // Ignore passwd lookup failures in minimal environments.
   }
-  return nonEmptyStr(env.USER) ?? nonEmptyStr(env.USERNAME) ?? "user";
+  return "user";
+}
+
+function normalizeHttpBaseUrl(raw: string): string {
+  return normalizeBaseUrl(
+    raw.trim().replace(/^https?:\/\//i, (scheme) => scheme.toLowerCase()),
+  );
 }
 
 /** Resolve the user home directory, falling back when env values are empty or whitespace. */
@@ -266,20 +287,23 @@ export function validateHttpUrl(
       };
     }
   } else if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) {
-    const beforeColon = lower.split(":")[0] ?? "";
-    // Reject non-HTTP schemes like javascript: or file:, while allowing host:port.
-    if (
-      beforeColon !== "localhost" &&
-      !/^\d+$/.test(trimmed.split(":")[1] ?? "")
-    ) {
+    const colonIdx = trimmed.indexOf(":");
+    const beforeColon = lower.slice(0, colonIdx);
+    const afterColon = trimmed.slice(colonIdx + 1);
+    // Reject non-HTTP schemes like javascript:, file:, or http:host (missing //),
+    // while allowing schemeless host:port and host:port/path.
+    if (!/^\d+(?:[/?#]|$)/.test(afterColon)) {
       return {
         ok: false,
-        error: `${field} must use http:// or https://`,
+        error:
+          beforeColon === "localhost"
+            ? `${field} is not a valid HTTP(S) URL`
+            : `${field} must use http:// or https://`,
       };
     }
   }
 
-  const normalized = normalizeBaseUrl(trimmed);
+  const normalized = normalizeHttpBaseUrl(trimmed);
   try {
     const parsed = new URL(normalized);
     if (
@@ -723,17 +747,30 @@ export function loadConfig(opts: LoadConfigOptions = {}): HonchoAgyConfig {
   const enabled = local.settings.enabled ?? true;
   const saveMessages = local.settings.saveMessages ?? true;
 
-  const rawDashboardUrl =
-    (local.routingRefusedReason === null
+  const localDashboardUrl =
+    local.routingRefusedReason === null
       ? nonEmptyStr(local.settings.dashboardUrl)
-      : undefined) ?? (cloud ? DEFAULT_CLOUD_DASHBOARD_URL : baseUrl);
-  const dashboardUrl =
-    baseUrlIsPlaceholder ||
-    baseUrlInvalidError ||
-    rawDashboardUrl.includes("{workspace}") ||
-    rawDashboardUrl.includes("{session}")
-      ? rawDashboardUrl
-      : normalizeBaseUrl(rawDashboardUrl);
+      : undefined;
+  const defaultDashboardUrl = cloud ? DEFAULT_CLOUD_DASHBOARD_URL : baseUrl;
+  let dashboardUrl: string;
+  if (localDashboardUrl !== undefined) {
+    if (
+      localDashboardUrl.includes("{workspace}") ||
+      localDashboardUrl.includes("{session}")
+    ) {
+      dashboardUrl = localDashboardUrl;
+    } else {
+      const dashCheck = !isPlaceholderValue(localDashboardUrl)
+        ? validateHttpUrl("dashboardUrl", localDashboardUrl)
+        : null;
+      dashboardUrl = dashCheck?.ok ? dashCheck.url : localDashboardUrl;
+    }
+  } else {
+    dashboardUrl =
+      baseUrlIsPlaceholder || baseUrlInvalidError
+        ? defaultDashboardUrl
+        : normalizeHttpBaseUrl(defaultDashboardUrl);
+  }
 
   let auth: HonchoAuthInfo = { source: "none" };
   let placeholderApiKeySource: string | null = null;
@@ -1028,10 +1065,14 @@ export async function saveAgyHost(
   if (
     "baseUrl" in normalizedPatch &&
     normalizedPatch.baseUrl !== undefined &&
-    !isPlaceholderValue(normalizedPatch.baseUrl) &&
-    normalizeBaseUrl(normalizedPatch.baseUrl) === DEFAULT_BASE_URL
+    !isPlaceholderValue(normalizedPatch.baseUrl)
   ) {
-    normalizedPatch.baseUrl = undefined;
+    const urlCheck = validateHttpUrl("baseUrl", normalizedPatch.baseUrl);
+    if (!urlCheck.ok) {
+      throw new Error(urlCheck.error);
+    }
+    normalizedPatch.baseUrl =
+      urlCheck.url === DEFAULT_BASE_URL ? undefined : urlCheck.url;
   }
   if (
     "apiKey" in normalizedPatch &&
@@ -1165,7 +1206,7 @@ export async function scaffoldAgySetup(
   const peerName =
     opts.peerName?.trim() ||
     existingPeerName ||
-    suggestPeerName(file, env) ||
+    sanitizeInferredPeerName(suggestPeerName(file, env)) ||
     defaultOsUsername(env);
   const aiPeer = opts.aiPeer?.trim() || existingAiPeer || AGY_HOST;
   const sessionStrategy: SessionStrategy =

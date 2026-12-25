@@ -35,6 +35,7 @@ interface MockServerHandle {
 interface MockServerOptions {
   expectedToken?: string;
   scopedKey401?: boolean;
+  uncreatedWorkspace404?: boolean;
   serverError?: boolean;
   conclusionTotal?: number;
 }
@@ -77,6 +78,19 @@ function startMockHonchoServer(initialOpts: MockServerOptions = {}): MockServerH
           metadata: {},
           configuration: {},
           created_at: new Date().toISOString(),
+        });
+      }
+
+      if (req.method === "POST" && path === "/v3/workspaces/list") {
+        if (opts.scopedKey401) {
+          return Response.json({ detail: "scoped key unauthorized" }, { status: 401 });
+        }
+        return Response.json({
+          items: [],
+          total: 0,
+          page: 1,
+          size: 1,
+          pages: 0,
         });
       }
 
@@ -174,6 +188,9 @@ function startMockHonchoServer(initialOpts: MockServerOptions = {}): MockServerH
         if (opts.scopedKey401) {
           return Response.json({ detail: "scoped key unauthorized" }, { status: 401 });
         }
+        if (opts.uncreatedWorkspace404) {
+          return Response.json({ detail: "Workspace not found" }, { status: 404 });
+        }
         return Response.json({
           total_work_units: 5,
           completed_work_units: 4,
@@ -189,6 +206,9 @@ function startMockHonchoServer(initialOpts: MockServerOptions = {}): MockServerH
       if (req.method === "POST" && conclusionsListMatch) {
         if (opts.scopedKey401) {
           return Response.json({ detail: "scoped key unauthorized" }, { status: 401 });
+        }
+        if (opts.uncreatedWorkspace404) {
+          return Response.json({ detail: "Workspace not found" }, { status: 404 });
         }
         return Response.json({
           items: [],
@@ -1465,5 +1485,55 @@ describe("cli subcommands", () => {
     const docCloudUser = await runCliCaptured(["doctor", "--json"], { env, cwd: root });
     expect(docCloudUser.stdout).not.toContain("tokenonly@");
     expect(docCloudUser.stdout).toContain("https://api.honcho.dev");
+
+    // 6. First-time setup and status succeed read-only when workspace does not exist yet (404 on queue/conclusions).
+    const freshMock = startMockHonchoServer({
+      expectedToken: "hch-first-time-secret-999",
+      uncreatedWorkspace404: true,
+    });
+    activeServers.push(freshMock);
+    const freshCfgPath = join(home, ".honcho", "fresh-config.json");
+    const freshEnv = { HOME: home, HONCHO_CONFIG_PATH: freshCfgPath };
+
+    const freshSetup = await runCliCaptured(
+      ["setup", "--base-url", freshMock.baseUrl, "--api-key-stdin", "--json"],
+      {
+        env: freshEnv,
+        cwd: root,
+        stdinText: "hch-first-time-secret-999\n",
+      },
+    );
+    expect(freshSetup.code).toBe(0);
+    const freshSetupJson = JSON.parse(freshSetup.stdout) as { verified: boolean };
+    expect(freshSetupJson.verified).toBe(true);
+    expect(
+      freshMock.requests.some((r) => r.method === "POST" && r.path === "/v3/workspaces"),
+    ).toBe(false);
+    expect(
+      freshMock.requests.some(
+        (r) => r.method === "POST" && r.path === "/v3/workspaces/list",
+      ),
+    ).toBe(true);
+
+    const freshStatus = await runCliCaptured(["status", "--json"], {
+      env: freshEnv,
+      cwd: root,
+    });
+    expect(freshStatus.code).toBe(0);
+    const freshStatusJson = JSON.parse(freshStatus.stdout) as StatusReport;
+    expect(freshStatusJson.connected).toBe(true);
+    expect(freshStatusJson.queue.available).toBe(false);
+    expect(freshStatusJson.queue.reason).toBe("workspace not created yet");
+    expect(freshStatusJson.conclusions).toEqual({ available: true, count: 0 });
+
+    // A wrong baseUrl path that 404s on /v3/workspaces/list too still fails connectivity.
+    const badPathStatus = await collectHonchoStatus({
+      cwd: root,
+      env: {
+        ...freshEnv,
+        HONCHO_BASE_URL: `${freshMock.baseUrl}/wrong-subpath`,
+      },
+    });
+    expect(badPathStatus.connected).toBe(false);
   });
 });

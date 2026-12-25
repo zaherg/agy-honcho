@@ -208,7 +208,10 @@ export async function collectHonchoStatus(opts: {
         reason: "unavailable (scoped key)",
       };
     } else {
-      report.queue = { available: false };
+      report.queue = {
+        available: false,
+        reason: "workspace not created yet",
+      };
     }
 
     try {
@@ -234,7 +237,12 @@ export async function collectHonchoStatus(opts: {
       };
     } catch (err) {
       const status = getHttpStatus(err);
-      if (status === 401 || status === 403) {
+      if (status === 404) {
+        report.conclusions = {
+          available: true,
+          count: 0,
+        };
+      } else if (status === 401 || status === 403) {
         try {
           const peerHandle = makeNoEnsureHandles(
             probe.honcho,

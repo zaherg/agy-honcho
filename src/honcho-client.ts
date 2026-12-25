@@ -215,8 +215,10 @@ function parseQueueStatus(raw: unknown): QueueStatusLike {
 
 /**
  * Read-only connectivity and auth probe that creates neither workspaces nor
- * peers. Uses `/queue/status`, falling back to `GET /peers/_probe/card` when
- * a workspace-scoped key is refused access to admin queue status.
+ * peers. Uses `/queue/status`, falling back to `POST /v3/workspaces/list` when
+ * the configured workspace has not been lazily created yet (HTTP 404), and to
+ * `GET /peers/_probe/card` when a workspace-scoped key is refused access to
+ * admin endpoints.
  */
 export async function probeHoncho(
   config: HonchoAgyConfig,
@@ -228,6 +230,29 @@ export async function probeHoncho(
   });
   const ws = encodeURIComponent(config.workspace);
   const t0 = Date.now();
+  const isScopedDenial = (status: number | null, msg: string): boolean =>
+    (status === 401 || status === 403) &&
+    /permissioned|admin|scoped/i.test(msg);
+
+  const probeScopedPeerCard = async (): Promise<ProbeResult> => {
+    try {
+      await honcho.http.get(
+        `/v3/workspaces/${ws}/peers/${encodeURIComponent("_probe")}/card`,
+      );
+    } catch (cardErr) {
+      if (getHttpStatus(cardErr) !== 404) {
+        throw cardErr;
+      }
+    }
+    return {
+      honcho,
+      auth,
+      latencyMs: Date.now() - t0,
+      queueStatus: null,
+      scopedKey: true,
+    };
+  };
+
   try {
     const raw = await honcho.http.get(`/v3/workspaces/${ws}/queue/status`);
     return {
@@ -240,26 +265,30 @@ export async function probeHoncho(
   } catch (err) {
     const status = getHttpStatus(err);
     const message = getErrorMessage(err);
-    if (
-      (status === 401 || status === 403) &&
-      /permissioned|admin|scoped/i.test(message)
-    ) {
+    if (isScopedDenial(status, message)) {
+      return await probeScopedPeerCard();
+    }
+    if (status === 404) {
       try {
-        await honcho.http.get(
-          `/v3/workspaces/${ws}/peers/${encodeURIComponent("_probe")}/card`,
-        );
-      } catch (cardErr) {
-        if (getHttpStatus(cardErr) !== 404) {
-          throw cardErr;
+        await honcho.http.post("/v3/workspaces/list", {
+          body: { filters: { id: config.workspace } },
+          query: { page: 1, size: 1 },
+        });
+        return {
+          honcho,
+          auth,
+          latencyMs: Date.now() - t0,
+          queueStatus: null,
+          scopedKey: false,
+        };
+      } catch (listErr) {
+        if (
+          isScopedDenial(getHttpStatus(listErr), getErrorMessage(listErr))
+        ) {
+          return await probeScopedPeerCard();
         }
+        throw listErr;
       }
-      return {
-        honcho,
-        auth,
-        latencyMs: Date.now() - t0,
-        queueStatus: null,
-        scopedKey: true,
-      };
     }
     throw err;
   }
