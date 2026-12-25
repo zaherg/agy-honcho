@@ -1,0 +1,18 @@
+{
+  "honcho": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "./scripts/run-js.sh ./dist/hooks/session-start.js",
+        "timeout": 15
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "./scripts/run-js.sh ./dist/hooks/stop.js",
+        "timeout": 15
+      }
+    ]
+  }
+}

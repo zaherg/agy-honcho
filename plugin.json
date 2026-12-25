@@ -1,0 +1,16 @@
+{
+  "name": "honcho",
+  "displayName": "Honcho Memory",
+  "version": "0.1.0",
+  "description": "Persistent cross-session memory for Antigravity powered by Honcho. Loads user profile on session start, syncs turns on stop, and exposes recall and conclusion tools via MCP.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Check my Honcho memory setup and connection status",
+    "What preferences and context do you remember about my current project?",
+    "Summarize the key insights from our work and save conclusions to Honcho"
+  ],
+  "author": {
+    "name": "agy-honcho contributors"
+  },
+  "homepage": "https://honcho.dev"
+}

@@ -1,0 +1,104 @@
+name: Verify plugin
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Typecheck
+        run: bun run typecheck
+
+      - name: Build dist bundles
+        run: bun run build
+
+      - name: Verify dist is up to date
+        run: |
+          if [ -n "$(git status --porcelain -- dist)" ]; then
+            echo "dist/ is out of date. Run 'bun run build' and commit the updated dist/ files." >&2
+            git status --short -- dist >&2
+            git diff --stat -- dist >&2
+            exit 1
+          fi
+
+      - name: Run tests
+        run: bun test
+
+      - name: Smoke test built bundles on Node.js
+        run: |
+          TMP="$(mktemp -d)"
+          trap 'rm -rf "$TMP"' EXIT
+          printf '{"schemaVersion":2,"hosts":{"agy":{"schemaVersion":2,"workspace":"ci-smoke","peerName":"ci-user","aiPeer":"agy","baseUrl":"http://127.0.0.1:8000"}}}\n' > "$TMP/config.json"
+          HONCHO_CONFIG_PATH="$TMP/config.json" node ./dist/cli.js doctor --json > "$TMP/doctor.json"
+          node -e '
+            const fs = require("node:fs");
+            const report = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+            if (!report.ok) {
+              console.error("doctor failed:", report);
+              process.exit(1);
+            }
+          ' "$TMP/doctor.json"
+          printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"ci-smoke","version":"1.0"}}}\n{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}\n' \
+            | HONCHO_CONFIG_PATH="$TMP/config.json" HONCHO_LOG_PATH="$TMP/agy.log" node ./dist/mcp-server.js > "$TMP/mcp.jsonl"
+          node -e '
+            const fs = require("node:fs");
+            const lines = fs.readFileSync(process.argv[1], "utf8").trim().split("\n").map((line) => JSON.parse(line));
+            const listMsg = lines.find((msg) => msg.id === 2);
+            const tools = listMsg?.result?.tools ?? [];
+            const expected = [
+              "honcho_chat",
+              "honcho_search",
+              "honcho_create_conclusion",
+              "honcho_list_conclusions",
+              "honcho_query_conclusions",
+              "honcho_delete_conclusion",
+              "honcho_get_config",
+              "honcho_set_config",
+              "honcho_setup",
+              "honcho_status",
+            ];
+            for (const name of expected) {
+              const tool = tools.find((t) => t.name === name);
+              if (!tool) {
+                console.error("missing MCP tool:", name);
+                process.exit(1);
+              }
+              if (tool.inputSchema?.properties?.cwd?.type !== "string") {
+                console.error("missing string cwd parameter on MCP tool:", name);
+                process.exit(1);
+              }
+            }
+            const setConfig = tools.find((tool) => tool.name === "honcho_set_config");
+            const fields = setConfig?.inputSchema?.properties?.field?.enum ?? [];
+            if (JSON.stringify(fields) !== JSON.stringify(["peerName", "aiPeer", "workspace", "sessionStrategy"])) {
+              console.error("unexpected honcho_set_config fields:", fields);
+              process.exit(1);
+            }
+            console.log("Verified 10 MCP tools and honcho_set_config fields on Node.js");
+          ' "$TMP/mcp.jsonl"

@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "honcho": {
+      "command": "sh",
+      "args": [
+        "-c",
+        "r=$(printenv PLUGIN_ROOT 2>/dev/null || true); [ -n \"$r\" ] || r=.; exec \"$r/scripts/run-js.sh\" \"$r/dist/mcp-server.js\""
+      ]
+    }
+  }
+}

@@ -1,0 +1,16 @@
+dist/** linguist-generated=true
+
+/.github export-ignore
+/.gitignore export-ignore
+/.gitattributes export-ignore
+/.bun-version export-ignore
+/hooks export-ignore
+/src export-ignore
+/tests export-ignore
+/cli.ts export-ignore
+/mcp-server.ts export-ignore
+/package.json export-ignore
+/bun.lock export-ignore
+/tsconfig.json export-ignore
+/scripts/build.ts export-ignore
+/scripts/install-local.sh export-ignore
