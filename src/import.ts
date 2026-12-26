@@ -19,7 +19,7 @@ import {
 import type { Env } from "@honcho-ai/harness-plugin-core";
 import type { Honcho, Peer, Session } from "@honcho-ai/sdk";
 import {
-  addMessagesBatched,
+  addMessagesBatchedStopOnError,
   chunkContent,
   redactSecrets,
   sha256Hex,
@@ -604,18 +604,23 @@ export async function importTranscripts(
         });
       });
 
-      const itemErrors: string[] = [];
-      const uploaded = await addMessagesBatched(
-        session,
-        inputs,
-        (_failedMsg, err) => {
-          itemErrors.push(errorMessage(err));
-        },
-      );
+      const upload = await addMessagesBatchedStopOnError(session, inputs);
 
-      if (itemErrors.length > 0) {
-        messagesUploaded += uploaded;
-        const reason = itemErrors.join("; ");
+      if (!upload.ok) {
+        messagesUploaded += upload.uploadedParts;
+        if (upload.completedMessages > 0) {
+          recordSyncedMessages(
+            item.conversationId,
+            prepared.slice(0, upload.completedMessages).map((p) => p.msg),
+            {
+              stateDir: opts.stateDir,
+              env,
+              sessionName,
+              workspace: config.workspace,
+            },
+          );
+        }
+        const reason = errorMessage(upload.error);
         errors.push(`${item.conversationId}: ${reason}`);
         entries.push({
           conversationId: item.conversationId,
@@ -624,13 +629,13 @@ export async function importTranscripts(
           status: "error",
           reason,
           messageCount: prepared.length,
-          messagesUploaded: uploaded,
+          messagesUploaded: upload.uploadedParts,
         });
         continue;
       }
 
       imported += 1;
-      messagesUploaded += uploaded;
+      messagesUploaded += upload.uploadedParts;
 
       manifest.entries[manifestKey] = {
         sourceId: manifestKey,
@@ -659,7 +664,7 @@ export async function importTranscripts(
         sessionName,
         status: "imported",
         messageCount: prepared.length,
-        messagesUploaded: uploaded,
+        messagesUploaded: upload.uploadedParts,
       });
     } catch (err) {
       const reason = errorMessage(err);

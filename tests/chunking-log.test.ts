@@ -9,7 +9,12 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { chunkContent, redactSecrets } from "../src/chunking.js";
+import type { MessageInput } from "@honcho-ai/sdk";
+import {
+  addMessagesBatchedStopOnError,
+  chunkContent,
+  redactSecrets,
+} from "../src/chunking.js";
 import { LOG_MAX_BYTES, createLogger } from "../src/log.js";
 
 const tempDirs: string[] = [];
@@ -211,5 +216,71 @@ describe("redactSecrets", () => {
     const startMs = Date.now();
     expect(redactSecrets(underscores)).toBe(underscores);
     expect(Date.now() - startMs).toBeLessThan(500);
+  });
+});
+
+describe("addMessagesBatchedStopOnError", () => {
+  test("stops on first failed chunk or item without marking a partially uploaded message or later messages complete", async () => {
+    const sentChunks: string[] = [];
+    const multiPartMessages: MessageInput[] = [
+      { content: "msg-0", peerId: "user" },
+      { content: "A".repeat(25_000), peerId: "user" },
+      { content: "msg-2", peerId: "user" },
+    ];
+    const chunkedResult = await addMessagesBatchedStopOnError(
+      {
+        async addMessages(payload) {
+          const list = Array.isArray(payload) ? payload : [payload];
+          if (list.length > 1) {
+            throw new Error("batch rejected");
+          }
+          const item = list[0]!;
+          if (item.content.startsWith("[Part 2/2]")) {
+            throw new Error("part 2 failed");
+          }
+          sentChunks.push(item.content);
+        },
+      },
+      multiPartMessages,
+    );
+    expect(chunkedResult.ok).toBe(false);
+    if (!chunkedResult.ok) {
+      expect(chunkedResult.uploadedParts).toBe(2);
+      expect(chunkedResult.completedMessages).toBe(1);
+      expect(chunkedResult.failedIndex).toBe(1);
+      expect(String(chunkedResult.error)).toContain("part 2 failed");
+    }
+    expect(sentChunks).toHaveLength(2);
+    expect(sentChunks[0]).toBe("msg-0");
+    expect(sentChunks[1]?.startsWith("[Part 1/2]")).toBe(true);
+
+    const multiBatchSent: string[] = [];
+    const manyMessages: MessageInput[] = Array.from({ length: 105 }, (_, i) => ({
+      content: `item-${i}`,
+      peerId: "user",
+    }));
+    const batchResult = await addMessagesBatchedStopOnError(
+      {
+        async addMessages(payload) {
+          const list = Array.isArray(payload) ? payload : [payload];
+          if (list.some((m) => m.content === "item-102")) {
+            throw new Error("poison item-102");
+          }
+          for (const item of list) {
+            multiBatchSent.push(item.content);
+          }
+        },
+      },
+      manyMessages,
+    );
+    expect(batchResult.ok).toBe(false);
+    if (!batchResult.ok) {
+      expect(batchResult.uploadedParts).toBe(102);
+      expect(batchResult.completedMessages).toBe(102);
+      expect(batchResult.failedIndex).toBe(102);
+      expect(String(batchResult.error)).toContain("poison item-102");
+    }
+    expect(multiBatchSent).toHaveLength(102);
+    expect(multiBatchSent.at(-1)).toBe("item-101");
   });
 });

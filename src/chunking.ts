@@ -89,53 +89,99 @@ export function chunkContent(text: string, maxSize = MAX_CHUNK): string[] {
   return rawParts.map((part, index) => `[Part ${index + 1}/${total}] ${part}`);
 }
 
+export type BatchUploadResult =
+  | { ok: true; uploadedParts: number; completedMessages: number }
+  | {
+      ok: false;
+      uploadedParts: number;
+      completedMessages: number;
+      failedIndex: number;
+      error: unknown;
+    };
+
+interface ExpandedMessagePart {
+  sourceIndex: number;
+  input: MessageInput;
+}
+
+function expandMessageParts(messages: MessageInput[]): ExpandedMessagePart[] {
+  const expanded: ExpandedMessagePart[] = [];
+  for (let sourceIndex = 0; sourceIndex < messages.length; sourceIndex += 1) {
+    const msg = messages[sourceIndex]!;
+    for (const part of chunkContent(msg.content)) {
+      expanded.push({
+        sourceIndex,
+        input: {
+          ...msg,
+          content: part,
+        },
+      });
+    }
+  }
+  return expanded;
+}
+
 /**
  * Chunk any oversized message payloads and send messages to Honcho in batches
- * of at most `HONCHO_MAX_BATCH` items. When a batch fails and `resolveFallback`
- * is provided, retries messages individually and passes failed items to the
- * fallback handler.
+ * of at most `HONCHO_MAX_BATCH` items, throwing on the first failed batch.
  */
 export async function addMessagesBatched(
   session: MessageBatchTarget,
   messages: MessageInput[],
-  resolveFallback?: (message: MessageInput, error: unknown) => Promise<void> | void,
 ): Promise<number> {
   if (messages.length === 0) return 0;
 
-  const expanded: MessageInput[] = [];
-  for (const msg of messages) {
-    const parts = chunkContent(msg.content);
-    if (parts.length === 0) continue;
-    for (const part of parts) {
-      expanded.push({
-        ...msg,
-        content: part,
-      });
-    }
-  }
-
+  const expanded = expandMessageParts(messages);
   let sent = 0;
   for (let i = 0; i < expanded.length; i += HONCHO_MAX_BATCH) {
     const batch = expanded.slice(i, i + HONCHO_MAX_BATCH);
+    await session.addMessages(batch.map((entry) => entry.input));
+    sent += batch.length;
+  }
+
+  return sent;
+}
+
+/**
+ * Chunk and upload messages in batches of at most `HONCHO_MAX_BATCH` items.
+ * On batch failure, retries items in that batch sequentially and stops at the
+ * first failed item, reporting the contiguous prefix of completely uploaded
+ * source messages.
+ */
+export async function addMessagesBatchedStopOnError(
+  session: MessageBatchTarget,
+  messages: MessageInput[],
+): Promise<BatchUploadResult> {
+  if (messages.length === 0) {
+    return { ok: true, uploadedParts: 0, completedMessages: 0 };
+  }
+
+  const expanded = expandMessageParts(messages);
+  let uploadedParts = 0;
+  for (let i = 0; i < expanded.length; i += HONCHO_MAX_BATCH) {
+    const batch = expanded.slice(i, i + HONCHO_MAX_BATCH);
     try {
-      await session.addMessages(batch);
-      sent += batch.length;
-    } catch (batchErr) {
-      if (!resolveFallback) {
-        throw batchErr;
-      }
-      for (const msg of batch) {
+      await session.addMessages(batch.map((entry) => entry.input));
+      uploadedParts += batch.length;
+    } catch {
+      for (const entry of batch) {
         try {
-          await session.addMessages([msg]);
-          sent += 1;
+          await session.addMessages([entry.input]);
+          uploadedParts += 1;
         } catch (itemErr) {
-          await resolveFallback(msg, itemErr);
+          return {
+            ok: false,
+            uploadedParts,
+            completedMessages: entry.sourceIndex,
+            failedIndex: entry.sourceIndex,
+            error: itemErr,
+          };
         }
       }
     }
   }
 
-  return sent;
+  return { ok: true, uploadedParts, completedMessages: messages.length };
 }
 
 /**

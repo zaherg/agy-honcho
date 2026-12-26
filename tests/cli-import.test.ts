@@ -377,6 +377,7 @@ describe("import engine", () => {
       [
         { stepIndex: 0, type: "USER_INPUT", source: "USER_EXPLICIT", content: "Clean turn one" },
         { stepIndex: 1, type: "USER_INPUT", source: "USER_EXPLICIT", content: "POISON_TURN two" },
+        { stepIndex: 2, type: "USER_INPUT", source: "USER_EXPLICIT", content: "Clean turn three" },
       ],
     );
 
@@ -394,14 +395,19 @@ describe("import engine", () => {
     expect(mock.messages.map((m) => m.content)).toEqual(["Clean turn one"]);
     expect(existsSync(importManifestPath({ stateDir, env }))).toBe(false);
 
+    const stillFailed = await importTranscripts({ dryRun: false, source: sourceRoot, stateDir, cwd: root, home, env });
+    expect(stillFailed.entries[0]?.status).toBe("error");
+    expect(stillFailed.entries[0]?.messagesUploaded).toBe(0);
+    expect(mock.messages.map((m) => m.content)).toEqual(["Clean turn one"]);
+
     mock.failOn = undefined;
     const retry = await importTranscripts({ dryRun: false, source: sourceRoot, stateDir, cwd: root, home, env });
     expect(retry.imported).toBe(1);
     expect(retry.messagesUploaded).toBe(2);
     expect(mock.messages.map((m) => m.content)).toEqual([
       "Clean turn one",
-      "Clean turn one",
       "POISON_TURN two",
+      "Clean turn three",
     ]);
   });
 });
