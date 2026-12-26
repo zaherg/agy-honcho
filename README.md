@@ -174,6 +174,19 @@ Example tracked repository configuration:
 }
 ```
 
+### Automatic session scopes
+
+`agy-honcho` automatically attaches the repository (or directory) name and the machine's short hostname as Honcho scopes when opening sessions in a project directory.
+This differs from sibling plugins such as `pi-honcho`, which do not automatically attach scopes to their sessions.
+
+- **Querying across agents:** Passing `scope` to `honcho_chat` is optional.
+  When you pass `scope`, Honcho restricts recall to sessions inside that scope, which excludes unscoped sessions recorded by plugins such as `pi-honcho`.
+  Omit `scope` to query unified memory across all sessions for `peerName`.
+- **Configurability:** Automatic scope attachment is not directly configurable.
+  No global setting, repo-local key, or environment variable disables scopes, omits the hostname scope, or sets custom scope names.
+  Only `splitSubmodules` in repo-local `.honcho/config.json` indirectly affects scope naming by deciding whether nested Git repositories get their own repository scope or inherit the parent project name.
+- **When scopes are skipped:** The plugin leaves scopes empty when a restricted API key denies scope membership, when running inside the plugin install directory, or during default cross-project transcript imports.
+
 Read [Honcho Memory reference](docs/reference.md) for all environment variables and validation rules.
 
 ## Run Honcho commands
