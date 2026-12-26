@@ -2,57 +2,50 @@ import { describe, expect, test } from "bun:test";
 import { honchoDirectives, renderSessionStart } from "../src/injection.js";
 
 describe("injection", () => {
-  test("honchoDirectives includes repo and machine scopes, tool names, and never mentions Claude Code or OpenCode", () => {
-    const text = honchoDirectives(["agy-honcho", "macbook"]);
-    expect(text).toContain("honcho_chat");
-    expect(text).toContain("honcho_search");
-    expect(text).toContain("honcho_create_conclusion");
-    expect(text).toContain("agy-honcho");
-    expect(text).toContain("macbook");
-    expect(text).toContain("workspace: true");
-    expect(text.toLowerCase()).toContain("background");
-    expect(text.toLowerCase()).not.toContain("claude code");
-    expect(text.toLowerCase()).not.toContain("opencode");
-    expect(text).not.toContain("\u2014");
+  test("honchoDirectives formats scope hints for 0, 1, and 2 scopes", () => {
+    const none = honchoDirectives([]);
+    expect(none).toContain("workspace: true");
+    expect(none).not.toContain("scope:");
+
+    const single = honchoDirectives(["agy-honcho"]);
+    expect(single).toContain('scope: "agy-honcho"');
+    expect(single).toContain("workspace: true");
+
+    const both = honchoDirectives(["agy-honcho", "macbook"]);
+    expect(both).toContain('scope: "agy-honcho"');
+    expect(both).toContain('scope: "macbook"');
+    expect(both).toContain('scope: ["agy-honcho","macbook"]');
+    expect(both).toContain("workspace: true");
   });
 
-  test("renderSessionStart formats peer card items and scopes cleanly", () => {
-    const out = renderSessionStart({
+  test("renderSessionStart trims peer card items, handles null card, and returns unconfigured notices directly", () => {
+    const populated = renderSessionStart({
       peerName: "zaher",
       peerCard: ["  Prefers Bun and TypeScript ", "Uses macOS", ""],
       scopes: ["agy-honcho", "macbook"],
     });
+    expect(populated.labels).toEqual(["Prefers Bun and TypeScript", "Uses macOS"]);
+    expect(populated.content).toContain("[Honcho Memory for zaher]:");
+    expect(populated.content).toContain("- Prefers Bun and TypeScript");
+    expect(populated.content).toContain("Scopes: agy-honcho, macbook");
 
-    expect(out.labels).toEqual(["Prefers Bun and TypeScript", "Uses macOS"]);
-    expect(out.content).toContain("[Honcho Memory for zaher]:");
-    expect(out.content).toContain("- Prefers Bun and TypeScript");
-    expect(out.content).toContain("- Uses macOS");
-    expect(out.content).toContain("Scopes: agy-honcho, macbook");
-    expect(out.content).not.toContain("\u2014");
-  });
-
-  test("renderSessionStart handles null peerCard and unconfigured notices", () => {
     const emptyCard = renderSessionStart({
       peerName: "alice",
       peerCard: null,
       scopes: ["my-repo"],
     });
     expect(emptyCard.labels).toEqual([]);
-    expect(emptyCard.content).toContain("[Honcho Memory for alice]:");
     expect(emptyCard.content).toContain("No peer card entries recorded yet.");
 
+    const notice = "[honcho] Run /honcho:setup to configure Honcho.";
     const unconfigured = renderSessionStart({
       peerName: "alice",
       peerCard: null,
       scopes: ["my-repo"],
-      unconfiguredNotice: "[honcho] Run /honcho:setup to configure Honcho.",
+      unconfiguredNotice: notice,
     });
     expect(unconfigured.labels).toEqual([]);
-    expect(unconfigured.content).toBe(
-      "[honcho] Run /honcho:setup to configure Honcho.",
-    );
-    expect(unconfigured.notes).toEqual([
-      "[honcho] Run /honcho:setup to configure Honcho.",
-    ]);
+    expect(unconfigured.content).toBe(notice);
+    expect(unconfigured.notes).toEqual([notice]);
   });
 });

@@ -9,7 +9,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { chunkContent } from "../src/chunking.js";
+import { chunkContent, redactSecrets } from "../src/chunking.js";
 import { LOG_MAX_BYTES, createLogger } from "../src/log.js";
 
 const tempDirs: string[] = [];
@@ -32,17 +32,22 @@ afterEach(() => {
 
 describe("chunkContent", () => {
   test("preserves exact whitespace and delimiters across newline, space, and hard splits", () => {
-    const newlineText = `${"alpha\n".repeat(5000)}tail`;
+    const newlineText = `${"alpha1\n".repeat(4500)}tail`;
     const newlineParts = chunkContent(newlineText);
     expect(newlineParts.length).toBeGreaterThan(1);
     for (const part of newlineParts) {
       expect(part.length).toBeLessThanOrEqual(25_000);
     }
+    expect(newlineParts[0]!.replace(/^\[Part \d+\/\d+\] /, "").endsWith("\n")).toBe(true);
     expect(stripPrefixes(newlineParts)).toBe(newlineText);
 
-    const spaceText = `${"word ".repeat(6000)}end`;
+    const spaceText = `${"word12 ".repeat(4500)}end`;
     const spaceParts = chunkContent(spaceText);
     expect(spaceParts.length).toBeGreaterThan(1);
+    for (const part of spaceParts) {
+      expect(part.length).toBeLessThanOrEqual(25_000);
+    }
+    expect(spaceParts[0]!.replace(/^\[Part \d+\/\d+\] /, "").endsWith(" ")).toBe(true);
     expect(stripPrefixes(spaceParts)).toBe(spaceText);
 
     const hardText = "X".repeat(55_000);
@@ -56,10 +61,20 @@ describe("chunkContent", () => {
 
   test("handles exact-boundary delimiters and maxSize=1 without looping", () => {
     const exactNewline = `${"a".repeat(23_999)}\n${"b".repeat(1000)}`;
-    expect(stripPrefixes(chunkContent(exactNewline))).toBe(exactNewline);
+    const exactParts = chunkContent(exactNewline);
+    expect(exactParts).toHaveLength(2);
+    for (const part of exactParts) {
+      expect(part.length).toBeLessThanOrEqual(25_000);
+    }
+    expect(stripPrefixes(exactParts)).toBe(exactNewline);
 
     const atWindowEnd = `${"a".repeat(24_000)}\n${"b".repeat(1000)}`;
-    expect(stripPrefixes(chunkContent(atWindowEnd))).toBe(atWindowEnd);
+    const windowEndParts = chunkContent(atWindowEnd);
+    expect(windowEndParts).toHaveLength(2);
+    for (const part of windowEndParts) {
+      expect(part.length).toBeLessThanOrEqual(25_000);
+    }
+    expect(stripPrefixes(windowEndParts)).toBe(atWindowEnd);
 
     const tiny = chunkContent("a\nb c", 1);
     expect(tiny.length).toBe(5);
@@ -153,5 +168,48 @@ describe("JSONL log rotation", () => {
     const parsed = JSON.parse(currentLines[0]!) as { level: string; event: string };
     expect(parsed.level).toBe("info");
     expect(parsed.event).toBe("after rotation");
+  });
+});
+
+describe("redactSecrets", () => {
+  test("redacts credentials, userinfo, and truncated quotes without harming prose, emails, or ReDoS latency", () => {
+    const prose =
+      "User prefers basic authentication. Basic configuration steps and Basic settings.";
+    expect(redactSecrets(prose)).toBe(prose);
+
+    const mixed =
+      'HONCHO_API_KEY=my-secret-value-123 Authorization: Basic dXNlcjpwYXNzMTIz Basic dXNlcjpwYXNz https://user:p@ssword@honcho.example.com https://:secret@honcho.example.com {"apiKey":"abc\\"defghijklmno"} {"url":"https://host:8080","email":"a@b.com"} https://host:8080?email=a@b.com';
+    const redacted = redactSecrets(mixed);
+    expect(redacted).not.toContain("my-secret-value-123");
+    expect(redacted).not.toContain("dXNlcjpwYXNzMTIz");
+    expect(redacted).not.toContain("dXNlcjpwYXNz");
+    expect(redacted).not.toContain("p@ssword");
+    expect(redacted).not.toContain("secret@honcho");
+    expect(redacted).not.toContain("defghijklmno");
+    expect(redacted).toContain('{"url":"https://host:8080","email":"a@b.com"}');
+    expect(redacted).toContain("https://host:8080?email=a@b.com");
+    expect(redactSecrets(redacted)).toBe(redacted);
+
+    for (const truncated of [
+      'apiKey="my_super_secret_token',
+      '{"apiKey": "my_super_secret_token',
+      "password='my_super_secret_value",
+      'apiKey="my_super_secret_token\\',
+      'apiKey="my_super_secret_token\\\nnext=ok',
+    ]) {
+      const once = redactSecrets(truncated);
+      expect(once).not.toContain("my_super_secret");
+      expect(once).toContain("[REDACTED]");
+      expect(redactSecrets(once)).toBe(once);
+    }
+
+    const multiline = redactSecrets('apiKey="my_super_secret_token\nnext=line');
+    expect(multiline).toBe('apiKey="[REDACTED]\nnext=line');
+    expect(redactSecrets(multiline)).toBe(multiline);
+
+    const underscores = "_".repeat(24_000);
+    const startMs = Date.now();
+    expect(redactSecrets(underscores)).toBe(underscores);
+    expect(Date.now() - startMs).toBeLessThan(500);
   });
 });

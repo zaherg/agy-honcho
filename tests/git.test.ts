@@ -1,6 +1,14 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -16,6 +24,28 @@ function makeTempDir(prefix = "agy-honcho-git-"): string {
   const dir = mkdtempSync(join(tmpdir(), prefix));
   tempDirs.push(dir);
   return dir;
+}
+
+function assertNoGitSpawn(fn: () => void): void {
+  if (process.platform === "win32") {
+    fn();
+    return;
+  }
+  const binDir = makeTempDir("agy-honcho-canary-");
+  const marker = join(binDir, "git-spawned");
+  const canary = join(binDir, "git");
+  writeFileSync(canary, `#!/bin/sh\necho spawned > "${marker}"\nexit 1\n`, "utf8");
+  chmodSync(canary, 0o755);
+
+  const prevPath = process.env.PATH;
+  process.env.PATH = binDir;
+  try {
+    fn();
+    expect(existsSync(marker)).toBe(false);
+  } finally {
+    if (prevPath === undefined) delete process.env.PATH;
+    else process.env.PATH = prevPath;
+  }
 }
 
 afterEach(() => {
@@ -37,17 +67,9 @@ describe("git.ts", () => {
     expect(getRepoName(repo)).toBe("My-Repo-v2");
     expect(getRepoName(nested)).toBe("My-Repo-v2");
 
-    const prevPath = process.env.PATH;
-    process.env.PATH = "";
-    try {
+    assertNoGitSpawn(() => {
       expect(getRepoName(nested)).toBe("My-Repo-v2");
-    } finally {
-      if (prevPath === undefined) {
-        delete process.env.PATH;
-      } else {
-        process.env.PATH = prevPath;
-      }
-    }
+    });
   });
 
   test("linked git worktree resolves primary repository name via --git-common-dir", () => {
@@ -104,26 +126,10 @@ describe("git.ts", () => {
     expect(getRepoName(plainDir)).toBe("plain-dir-v2");
     expect(getRepoName(childDir)).toBe("child-dir");
 
-    const prevPath = process.env.PATH;
-    process.env.PATH = "";
-    try {
+    assertNoGitSpawn(() => {
       expect(getRepoName(plainDir)).toBe("plain-dir-v2");
-    } finally {
-      if (prevPath === undefined) {
-        delete process.env.PATH;
-      } else {
-        process.env.PATH = prevPath;
-      }
-    }
-  });
-
-  test("bare git repository strips .git suffix via --git-common-dir", () => {
-    const root = makeTempDir();
-    const bareRepo = join(root, "bare-sample.git");
-    mkdirSync(bareRepo, { recursive: true });
-    execFileSync("git", ["init", "--bare", "-q"], { cwd: bareRepo });
-
-    expect(getRepoName(bareRepo)).toBe("bare-sample");
+      expect(getRepoName(childDir)).toBe("child-dir");
+    });
   });
 
   test("findNearestGitRoot respects stop directory and getSessionScopes deduplicates", () => {

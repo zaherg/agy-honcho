@@ -44,6 +44,7 @@ export interface StoredMessage {
 
 export interface StoredConclusion {
   id: string;
+  workspace_id: string;
   content: string;
   observer_id: string;
   observed_id: string;
@@ -61,17 +62,14 @@ export interface FaultRule {
 }
 
 export interface MockHonchoOptions {
-  delayMs?: number;
-  failStatus?: number;
+  expectedToken?: string | null;
   failOn?: (
     req: RecordedRequest,
   ) => FaultRule | number | null | undefined | Promise<FaultRule | number | null | undefined>;
-  defaultDialecticReply?: string;
 }
 
 export interface MockHonchoServer {
   url: string;
-  port: number;
   requests: RecordedRequest[];
   workspaces: Map<string, Record<string, unknown>>;
   peers: Map<string, StoredPeer>;
@@ -81,8 +79,6 @@ export interface MockHonchoServer {
   messages: StoredMessage[];
   peerCards: Map<string, string[] | null>;
   conclusions: StoredConclusion[];
-  dialecticReplies: Map<string, string>;
-  searchResults: StoredMessage[] | null;
   queueStatus: {
     total_work_units: number;
     completed_work_units: number;
@@ -92,6 +88,7 @@ export interface MockHonchoServer {
   };
   delayMs: number;
   failStatus: number | null;
+  expectedToken: string | null;
   failOn: MockHonchoOptions["failOn"];
   setPeerCard(
     workspace: string,
@@ -113,20 +110,15 @@ export interface MockHonchoServer {
   close(): Promise<void>;
 }
 
-function cardKey(workspace: string, peerId: string, target?: string): string {
-  return target ? `${workspace}:${peerId}:${target}` : `${workspace}:${peerId}`;
-}
+const cardKey = (workspace: string, peerId: string, target?: string) =>
+  target ? `${workspace}:${peerId}:${target}` : `${workspace}:${peerId}`;
+const sessionKey = (workspace: string, sessionId: string) =>
+  `${workspace}:${sessionId}`;
+const peerKey = (workspace: string, peerId: string) => `${workspace}:${peerId}`;
+const scopeKey = (workspace: string, scopeId: string) => `${workspace}:${scopeId}`;
 
-function sessionKey(workspace: string, sessionId: string): string {
-  return `${workspace}:${sessionId}`;
-}
-
-function peerKey(workspace: string, peerId: string): string {
-  return `${workspace}:${peerId}`;
-}
-
-function scopeKey(workspace: string, scopeId: string): string {
-  return `${workspace}:${scopeId}`;
+function nonEmptyString(value: unknown): string | null {
+  return typeof value === "string" && value.trim().length > 0 ? value : null;
 }
 
 function parseQuery(searchParams: URLSearchParams): Record<string, string | string[]> {
@@ -152,23 +144,16 @@ async function readBody(req: IncomingMessage): Promise<unknown> {
   }
 }
 
-function matchesFilter(
-  item: Record<string, unknown>,
+function matchesFilter<T extends object>(
+  item: T,
   filters?: Record<string, unknown>,
 ): boolean {
   if (!filters) return true;
   for (const [key, rule] of Object.entries(filters)) {
-    const val = item[key];
+    const val: unknown = Reflect.get(item, key);
     if (rule !== null && typeof rule === "object" && !Array.isArray(rule)) {
       const ruleObj = rule as Record<string, unknown>;
-      if ("eq" in ruleObj && val !== ruleObj.eq) return false;
       if ("in" in ruleObj && Array.isArray(ruleObj.in) && !ruleObj.in.includes(val)) {
-        return false;
-      }
-      if (
-        "contains" in ruleObj &&
-        (!Array.isArray(val) || !val.includes(ruleObj.contains))
-      ) {
         return false;
       }
     } else if (Array.isArray(rule)) {
@@ -184,16 +169,24 @@ function paginate<T>(items: T[], page = 1, size = 50) {
   const safePage = Math.max(1, page);
   const safeSize = Math.max(1, size);
   const start = (safePage - 1) * safeSize;
-  const sliced = items.slice(start, start + safeSize);
-  const pages = Math.max(1, Math.ceil(items.length / safeSize));
   return {
-    items: sliced,
+    items: items.slice(start, start + safeSize),
     page: safePage,
     size: safeSize,
     total: items.length,
-    pages,
+    pages: Math.max(1, Math.ceil(items.length / safeSize)),
     total_kind: "exact",
     next_cursor: null,
+  };
+}
+
+function emptyQueueStatus() {
+  return {
+    total_work_units: 0,
+    completed_work_units: 0,
+    failed_work_units: 0,
+    in_progress_work_units: 0,
+    pending_work_units: 0,
   };
 }
 
@@ -212,12 +205,10 @@ export async function createMockHonchoServer(
   const messages: StoredMessage[] = [];
   const peerCards = new Map<string, string[] | null>();
   const conclusions: StoredConclusion[] = [];
-  const dialecticReplies = new Map<string, string>();
   let idSeq = 1;
 
   const state: MockHonchoServer = {
     url: "",
-    port: 0,
     requests,
     workspaces,
     peers,
@@ -227,17 +218,10 @@ export async function createMockHonchoServer(
     messages,
     peerCards,
     conclusions,
-    dialecticReplies,
-    searchResults: null,
-    queueStatus: {
-      total_work_units: 0,
-      completed_work_units: 0,
-      failed_work_units: 0,
-      in_progress_work_units: 0,
-      pending_work_units: 0,
-    },
-    delayMs: options.delayMs ?? 0,
-    failStatus: options.failStatus ?? null,
+    queueStatus: emptyQueueStatus(),
+    delayMs: 0,
+    failStatus: null,
+    expectedToken: options.expectedToken ?? null,
     failOn: options.failOn,
     setPeerCard(workspace, peerId, card, target) {
       peerCards.set(cardKey(workspace, peerId, target), card);
@@ -245,6 +229,7 @@ export async function createMockHonchoServer(
     seedConclusion(workspace, item) {
       const record: StoredConclusion = {
         id: item.id ?? `conc-${idSeq++}`,
+        workspace_id: workspace,
         content: item.content,
         observer_id: item.observer_id ?? "user",
         observed_id: item.observed_id ?? "user",
@@ -256,7 +241,6 @@ export async function createMockHonchoServer(
         created_at: item.created_at ?? new Date().toISOString(),
       };
       conclusions.push(record);
-      void workspace;
       return record;
     },
     seedMessage(workspace, sessionId, peerId, content) {
@@ -284,10 +268,11 @@ export async function createMockHonchoServer(
       messages.length = 0;
       peerCards.clear();
       conclusions.length = 0;
-      dialecticReplies.clear();
-      state.searchResults = null;
-      state.delayMs = options.delayMs ?? 0;
-      state.failStatus = options.failStatus ?? null;
+      idSeq = 1;
+      state.queueStatus = emptyQueueStatus();
+      state.delayMs = 0;
+      state.failStatus = null;
+      state.expectedToken = options.expectedToken ?? null;
       state.failOn = options.failOn;
     },
     close: async () => undefined,
@@ -299,8 +284,7 @@ export async function createMockHonchoServer(
   const server: Server = createServer(async (req, res) => {
     const rawUrl = req.url ?? "/";
     const parsedUrl = new URL(rawUrl, "http://127.0.0.1");
-    const v3Idx = parsedUrl.pathname.indexOf("/v3/");
-    const path = v3Idx >= 0 ? parsedUrl.pathname.slice(v3Idx) : parsedUrl.pathname;
+    const path = parsedUrl.pathname;
     const method = (req.method ?? "GET").toUpperCase();
     const query = parseQuery(parsedUrl.searchParams);
     const body = await readBody(req);
@@ -324,9 +308,7 @@ export async function createMockHonchoServer(
       });
     }
 
-    if (closed || res.destroyed || res.writableEnded) {
-      return;
-    }
+    if (closed || res.destroyed || res.writableEnded) return;
 
     const sendJson = (status: number, payload: unknown) => {
       if (closed || res.destroyed || res.writableEnded) return;
@@ -342,6 +324,14 @@ export async function createMockHonchoServer(
       });
       res.end(data);
     };
+
+    if (
+      state.expectedToken &&
+      req.headers.authorization !== `Bearer ${state.expectedToken}`
+    ) {
+      sendJson(401, { detail: "unauthorized" });
+      return;
+    }
 
     const customFault = state.failOn ? await state.failOn(recorded) : null;
     if (customFault !== null && customFault !== undefined) {
@@ -362,7 +352,11 @@ export async function createMockHonchoServer(
         : {};
 
     if (method === "POST" && path === "/v3/workspaces") {
-      const id = String(bodyObj.id ?? "default");
+      const id = nonEmptyString(bodyObj.id);
+      if (!id) {
+        sendJson(422, { detail: "workspace id is required" });
+        return;
+      }
       const ws = {
         id,
         uid: `ws-uid-${id}`,
@@ -375,7 +369,9 @@ export async function createMockHonchoServer(
       return;
     }
     if (method === "POST" && path === "/v3/workspaces/list") {
-      sendJson(200, paginate([...workspaces.values()]));
+      const filters = bodyObj.filters as Record<string, unknown> | undefined;
+      const items = [...workspaces.values()].filter((w) => matchesFilter(w, filters));
+      sendJson(200, paginate(items, Number(query.page ?? 1), Number(query.size ?? 50)));
       return;
     }
 
@@ -388,50 +384,41 @@ export async function createMockHonchoServer(
     const wsId = decodeURIComponent(wsMatch[1]!);
     const sub = wsMatch[2] ?? "";
 
-    if (method === "PUT" && sub === "") {
-      const existing = workspaces.get(wsId) ?? { id: wsId, created_at: now };
-      const updated = {
-        ...existing,
-        metadata: bodyObj.metadata ?? existing.metadata ?? {},
-        configuration: bodyObj.configuration ?? existing.configuration ?? {},
-      };
-      workspaces.set(wsId, updated);
-      sendJson(200, updated);
-      return;
-    }
-    if (method === "DELETE" && sub === "") {
-      workspaces.delete(wsId);
-      sendJson(204, null);
-      return;
-    }
-
     if (method === "GET" && sub === "/queue/status") {
       sendJson(200, state.queueStatus);
       return;
     }
 
     if (method === "POST" && sub === "/search") {
-      const q = String(bodyObj.query ?? "").toLowerCase();
+      if (!nonEmptyString(bodyObj.query)) {
+        sendJson(422, { detail: "query is required" });
+        return;
+      }
       const limit = Number(bodyObj.limit ?? 10);
-      const source = state.searchResults ?? messages.filter((m) => m.workspace_id === wsId);
-      const hits = source
-        .filter((m) => !q || m.content.toLowerCase().includes(q))
-        .slice(0, limit);
-      sendJson(200, hits);
+      const source = messages.filter((m) => m.workspace_id === wsId);
+      sendJson(200, source.slice(0, limit));
       return;
     }
     if (method === "POST" && sub === "/chat") {
-      const q = String(bodyObj.query ?? "");
-      const content =
-        dialecticReplies.get(q) ??
-        options.defaultDialecticReply ??
-        `Mock workspace reply for: ${q}`;
-      sendJson(200, { content, evidence: null });
+      const q = nonEmptyString(bodyObj.query);
+      if (!q) {
+        sendJson(422, { detail: "query is required" });
+        return;
+      }
+      const scopeLabel = bodyObj.scope ? ` scope=${JSON.stringify(bodyObj.scope)}` : "";
+      sendJson(200, {
+        content: `workspace-chat(${wsId}, level=${String(bodyObj.reasoning_level ?? "default")}${scopeLabel}): ${q}`,
+        evidence: null,
+      });
       return;
     }
 
     if (method === "POST" && sub === "/peers") {
-      const id = String(bodyObj.id ?? "user");
+      const id = nonEmptyString(bodyObj.id);
+      if (!id) {
+        sendJson(422, { detail: "peer id is required" });
+        return;
+      }
       const key = peerKey(wsId, id);
       const existing = peers.get(key);
       const peer: StoredPeer = {
@@ -451,105 +438,46 @@ export async function createMockHonchoServer(
       sendJson(200, peer);
       return;
     }
-    if (method === "POST" && sub === "/peers/list") {
-      const items = [...peers.values()].filter((p) => p.workspace_id === wsId);
-      sendJson(200, paginate(items));
-      return;
-    }
 
     const peerMatch = sub.match(/^\/peers\/([^/]+)(\/.*)?$/);
     if (peerMatch) {
       const peerId = decodeURIComponent(peerMatch[1]!);
       const peerSub = peerMatch[2] ?? "";
-      const key = peerKey(wsId, peerId);
-
-      if (method === "PUT" && peerSub === "") {
-        const existing = peers.get(key);
-        const updated: StoredPeer = {
-          id: peerId,
-          uid: existing?.uid ?? `peer-uid-${peerId}`,
-          workspace_id: wsId,
-          metadata:
-            (bodyObj.metadata as Record<string, unknown>) ?? existing?.metadata ?? {},
-          configuration:
-            (bodyObj.configuration as Record<string, unknown>) ??
-            existing?.configuration ??
-            {},
-          created_at: existing?.created_at ?? now,
-          merged_into: null,
-        };
-        peers.set(key, updated);
-        sendJson(200, updated);
-        return;
-      }
 
       if (method === "GET" && peerSub === "/card") {
         const target = typeof query.target === "string" ? query.target : undefined;
-        const card = peerCards.get(cardKey(wsId, peerId, target)) ?? null;
-        sendJson(200, { peer_card: card });
-        return;
-      }
-
-      if (method === "PUT" && peerSub === "/card") {
-        const target = typeof query.target === "string" ? query.target : undefined;
-        const card = Array.isArray(bodyObj.peer_card)
-          ? (bodyObj.peer_card as string[])
-          : null;
-        peerCards.set(cardKey(wsId, peerId, target), card);
-        sendJson(200, { peer_card: card });
+        const cKey = cardKey(wsId, peerId, target);
+        if (!peers.has(peerKey(wsId, peerId)) && !peerCards.has(cKey)) {
+          sendJson(404, { detail: "Peer not found" });
+          return;
+        }
+        sendJson(200, { peer_card: peerCards.get(cKey) ?? null });
         return;
       }
 
       if (method === "POST" && peerSub === "/chat") {
-        const q = String(bodyObj.query ?? "");
-        const content =
-          dialecticReplies.get(q) ??
-          options.defaultDialecticReply ??
-          `Mock peer reply for ${peerId}: ${q}`;
-        sendJson(200, { content, evidence: null });
-        return;
-      }
-
-      if (method === "POST" && peerSub === "/representation") {
-        sendJson(200, { representation: "" });
-        return;
-      }
-
-      if (method === "GET" && peerSub === "/context") {
-        const target = typeof query.target === "string" ? query.target : peerId;
+        const q = nonEmptyString(bodyObj.query);
+        if (!q) {
+          sendJson(422, { detail: "query is required" });
+          return;
+        }
+        const scopeLabel = bodyObj.scope
+          ? ` scope=${JSON.stringify(bodyObj.scope)}`
+          : "";
         sendJson(200, {
-          peer_id: peerId,
-          target_id: target,
-          representation: null,
-          peer_card: peerCards.get(cardKey(wsId, peerId)) ?? null,
+          content: `peer-chat(${peerId}@${wsId}, level=${String(bodyObj.reasoning_level ?? "default")}${scopeLabel}): ${q}`,
+          evidence: null,
         });
-        return;
-      }
-
-      if (method === "POST" && peerSub === "/search") {
-        const q = String(bodyObj.query ?? "").toLowerCase();
-        const limit = Number(bodyObj.limit ?? 10);
-        const hits = messages
-          .filter(
-            (m) =>
-              m.workspace_id === wsId &&
-              m.peer_id === peerId &&
-              (!q || m.content.toLowerCase().includes(q)),
-          )
-          .slice(0, limit);
-        sendJson(200, hits);
-        return;
-      }
-
-      if (method === "POST" && peerSub === "/sessions") {
-        const items = [...sessions.values()].filter((s) => s.workspace_id === wsId);
-        sendJson(200, paginate(items));
         return;
       }
     }
 
     if (method === "POST" && sub === "/scopes") {
-      const id = String(bodyObj.id ?? "default");
+      const id = nonEmptyString(bodyObj.id);
+      if (!id) {
+        sendJson(422, { detail: "scope id is required" });
+        return;
+      }
       const entry = {
         id,
         metadata: (bodyObj.metadata as Record<string, unknown>) ?? {},
@@ -559,59 +487,28 @@ export async function createMockHonchoServer(
       sendJson(200, entry);
       return;
     }
-    if (method === "POST" && sub === "/scopes/list") {
-      const items = [...scopes.values()];
-      sendJson(200, paginate(items));
+    const scopeSessionsMatch = sub.match(/^\/scopes\/([^/]+)\/sessions$/);
+    if (method === "POST" && scopeSessionsMatch) {
+      const scopeId = decodeURIComponent(scopeSessionsMatch[1]!);
+      const ids = Array.isArray(bodyObj.session_ids)
+        ? (bodyObj.session_ids as string[])
+        : [];
+      for (const sid of ids) {
+        const s = sessions.get(sessionKey(wsId, sid));
+        if (s && !s.scopes.includes(scopeId)) {
+          s.scopes.push(scopeId);
+        }
+      }
+      sendJson(200, {});
       return;
-    }
-    const scopeMatch = sub.match(/^\/scopes\/([^/]+)(\/.*)?$/);
-    if (scopeMatch) {
-      const scopeId = decodeURIComponent(scopeMatch[1]!);
-      const scopeSub = scopeMatch[2] ?? "";
-      const existing = scopes.get(scopeKey(wsId, scopeId));
-
-      if (method === "GET" && scopeSub === "") {
-        if (!existing) {
-          sendJson(404, { detail: "Scope not found" });
-          return;
-        }
-        sendJson(200, existing);
-        return;
-      }
-      if (method === "POST" && scopeSub === "/sessions") {
-        const ids = Array.isArray(bodyObj.session_ids)
-          ? (bodyObj.session_ids as string[])
-          : [];
-        for (const sid of ids) {
-          const s = sessions.get(sessionKey(wsId, sid));
-          if (s && !s.scopes.includes(scopeId)) {
-            s.scopes.push(scopeId);
-          }
-        }
-        sendJson(200, {});
-        return;
-      }
-      if (method === "POST" && scopeSub === "/sessions/remove") {
-        const ids = Array.isArray(bodyObj.session_ids)
-          ? (bodyObj.session_ids as string[])
-          : [];
-        for (const sid of ids) {
-          const s = sessions.get(sessionKey(wsId, sid));
-          if (s) {
-            s.scopes = s.scopes.filter((x) => x !== scopeId);
-          }
-        }
-        sendJson(200, {});
-        return;
-      }
-      if (method === "GET" && scopeSub === "/status") {
-        sendJson(200, { backfill_status: {} });
-        return;
-      }
     }
 
     if (method === "POST" && sub === "/sessions") {
-      const id = String(bodyObj.id ?? "default");
+      const id = nonEmptyString(bodyObj.id);
+      if (!id) {
+        sendJson(422, { detail: "session id is required" });
+        return;
+      }
       const key = sessionKey(wsId, id);
       const existing = sessions.get(key);
       const reqScopes = Array.isArray(bodyObj.scopes)
@@ -651,14 +548,19 @@ export async function createMockHonchoServer(
     if (method === "POST" && sub === "/sessions/list") {
       const filters = bodyObj.filters as Record<string, unknown> | undefined;
       const scopeFilter = typeof bodyObj.scope === "string" ? bodyObj.scope : undefined;
+      const includeScopes = query.include_scopes === "true";
       let items = [...sessions.values()].filter((s) => s.workspace_id === wsId);
       if (scopeFilter) {
         items = items.filter((s) => s.scopes.includes(scopeFilter));
       }
-      items = items.filter((s) =>
-        matchesFilter(s as unknown as Record<string, unknown>, filters),
+      items = items.filter((s) => matchesFilter(s, filters));
+      const serialized = items.map(({ scopes: itemScopes, ...rest }) =>
+        includeScopes ? { ...rest, scopes: itemScopes } : rest,
       );
-      sendJson(200, paginate(items));
+      sendJson(
+        200,
+        paginate(serialized, Number(query.page ?? 1), Number(query.size ?? 50)),
+      );
       return;
     }
 
@@ -668,55 +570,12 @@ export async function createMockHonchoServer(
       const sessSub = sessMatch[2] ?? "";
       const key = sessionKey(wsId, sessId);
 
-      if (method === "PUT" && sessSub === "") {
-        const existing = sessions.get(key);
-        const sess: StoredSession = {
-          id: sessId,
-          uid: existing?.uid ?? `sess-uid-${sessId}`,
-          workspace_id: wsId,
-          is_active: true,
-          metadata:
-            (bodyObj.metadata as Record<string, unknown>) ?? existing?.metadata ?? {},
-          configuration:
-            (bodyObj.configuration as Record<string, unknown>) ??
-            existing?.configuration ??
-            {},
-          created_at: existing?.created_at ?? now,
-          scopes: existing?.scopes ?? [],
-        };
-        sessions.set(key, sess);
-        sendJson(200, sess);
-        return;
-      }
-
-      if (method === "DELETE" && sessSub === "") {
-        sessions.delete(key);
-        sessionPeers.delete(key);
-        sendJson(204, null);
-        return;
-      }
-
       if (method === "POST" && sessSub === "/peers") {
         sessionPeers.set(key, {
           ...(sessionPeers.get(key) ?? {}),
           ...(bodyObj as Record<string, Record<string, unknown>>),
         });
         sendJson(200, {});
-        return;
-      }
-
-      if (method === "PUT" && sessSub === "/peers") {
-        sessionPeers.set(key, bodyObj as Record<string, Record<string, unknown>>);
-        sendJson(200, {});
-        return;
-      }
-
-      if (method === "GET" && sessSub === "/peers") {
-        const peerIds = Object.keys(sessionPeers.get(key) ?? {});
-        const items = peerIds
-          .map((pid) => peers.get(peerKey(wsId, pid)))
-          .filter((p): p is StoredPeer => Boolean(p));
-        sendJson(200, paginate(items));
         return;
       }
 
@@ -733,8 +592,7 @@ export async function createMockHonchoServer(
             session_id: sessId,
             workspace_id: wsId,
             metadata: (m.metadata as Record<string, unknown>) ?? {},
-            created_at:
-              typeof m.created_at === "string" ? m.created_at : now,
+            created_at: typeof m.created_at === "string" ? m.created_at : now,
             token_count: Math.ceil(content.length / 4),
             receipt_id: `rcpt-${idSeq}`,
           };
@@ -749,67 +607,45 @@ export async function createMockHonchoServer(
         const items = messages.filter(
           (m) => m.workspace_id === wsId && m.session_id === sessId,
         );
-        sendJson(
-          200,
-          paginate(
-            items,
-            Number(query.page ?? 1),
-            Number(query.size ?? 50),
-          ),
-        );
+        sendJson(200, paginate(items, Number(query.page ?? 1), Number(query.size ?? 50)));
         return;
       }
 
       if (method === "POST" && sessSub === "/search") {
-        const q = String(bodyObj.query ?? "").toLowerCase();
+        if (!nonEmptyString(bodyObj.query)) {
+          sendJson(422, { detail: "query is required" });
+          return;
+        }
         const limit = Number(bodyObj.limit ?? 10);
         const hits = messages
-          .filter(
-            (m) =>
-              m.workspace_id === wsId &&
-              m.session_id === sessId &&
-              (!q || m.content.toLowerCase().includes(q)),
-          )
+          .filter((m) => m.workspace_id === wsId && m.session_id === sessId)
           .slice(0, limit);
         sendJson(200, hits);
-        return;
-      }
-
-      if (method === "GET" && sessSub === "/context") {
-        const items = messages.filter(
-          (m) => m.workspace_id === wsId && m.session_id === sessId,
-        );
-        sendJson(200, {
-          id: sessId,
-          messages: items,
-          summary: null,
-          peer_representation: null,
-          peer_card: null,
-        });
-        return;
-      }
-
-      if (method === "GET" && sessSub === "/summaries") {
-        sendJson(200, {
-          id: sessId,
-          short_summary: null,
-          long_summary: null,
-        });
         return;
       }
     }
 
     if (method === "POST" && sub === "/conclusions") {
-      const rawList = Array.isArray(bodyObj.conclusions)
-        ? (bodyObj.conclusions as Array<Record<string, unknown>>)
-        : [];
-      const created: StoredConclusion[] = rawList.map((c) => {
+      if (!Array.isArray(bodyObj.conclusions)) {
+        sendJson(422, { detail: "conclusions array is required" });
+        return;
+      }
+      const created: StoredConclusion[] = [];
+      for (const raw of bodyObj.conclusions as Array<Record<string, unknown>>) {
+        const content = nonEmptyString(raw.content);
+        const observerId = nonEmptyString(raw.observer_id);
+        const observedId = nonEmptyString(raw.observed_id);
+        if (!content || !observerId || !observedId) {
+          sendJson(422, { detail: "content, observer_id, and observed_id are required" });
+          return;
+        }
         const item: StoredConclusion = {
           id: `conc-${idSeq++}`,
-          content: String(c.content ?? ""),
-          observer_id: String(c.observer_id ?? "user"),
-          observed_id: String(c.observed_id ?? "user"),
-          session_id: typeof c.session_id === "string" ? c.session_id : null,
+          workspace_id: wsId,
+          content,
+          observer_id: observerId,
+          observed_id: observedId,
+          session_id: typeof raw.session_id === "string" ? raw.session_id : null,
           level: "explicit",
           source_ids: [],
           source_message_ids: [],
@@ -817,63 +653,54 @@ export async function createMockHonchoServer(
           created_at: now,
         };
         conclusions.push(item);
-        return item;
-      });
+        created.push(item);
+      }
       sendJson(200, created);
       return;
     }
 
     if (method === "POST" && sub === "/conclusions/list") {
       const filters = bodyObj.filters as Record<string, unknown> | undefined;
-      const filtered = conclusions.filter((c) =>
-        matchesFilter(c as unknown as Record<string, unknown>, filters),
+      const filtered = conclusions.filter(
+        (c) => c.workspace_id === wsId && matchesFilter(c, filters),
       );
       sendJson(
         200,
-        paginate(
-          filtered,
-          Number(query.page ?? 1),
-          Number(query.size ?? 50),
-        ),
+        paginate(filtered, Number(query.page ?? 1), Number(query.size ?? 50)),
       );
       return;
     }
 
     if (method === "POST" && sub === "/conclusions/query") {
-      const q = String(bodyObj.query ?? "").toLowerCase();
+      if (!nonEmptyString(bodyObj.query)) {
+        sendJson(422, { detail: "query is required" });
+        return;
+      }
       const topK = Number(bodyObj.top_k ?? 10);
       const filters = bodyObj.filters as Record<string, unknown> | undefined;
       const hits = conclusions
-        .filter((c) =>
-          matchesFilter(c as unknown as Record<string, unknown>, filters),
-        )
-        .filter((c) => !q || c.content.toLowerCase().includes(q))
+        .filter((c) => c.workspace_id === wsId && matchesFilter(c, filters))
         .slice(0, topK);
       sendJson(200, hits);
       return;
     }
 
     const concMatch = sub.match(/^\/conclusions\/([^/]+)$/);
-    if (concMatch) {
+    if (method === "DELETE" && concMatch) {
       const concId = decodeURIComponent(concMatch[1]!);
-      if (method === "GET") {
-        const found = conclusions.find((c) => c.id === concId);
-        if (!found) {
-          sendJson(404, { detail: "Conclusion not found" });
-          return;
-        }
-        sendJson(200, found);
+      const idx = conclusions.findIndex(
+        (c) => c.workspace_id === wsId && c.id === concId,
+      );
+      if (idx === -1) {
+        sendJson(404, { message: `Conclusion ${concId} not found` });
         return;
       }
-      if (method === "DELETE") {
-        const idx = conclusions.findIndex((c) => c.id === concId);
-        if (idx >= 0) conclusions.splice(idx, 1);
-        sendJson(204, null);
-        return;
-      }
+      conclusions.splice(idx, 1);
+      sendJson(204, null);
+      return;
     }
 
-    sendJson(404, { detail: `Unhandled route: ${method} ${path}` });
+    sendJson(404, { detail: `Unhandled path: ${method} ${path}` });
   });
 
   server.on("connection", (socket) => {
@@ -887,7 +714,6 @@ export async function createMockHonchoServer(
   });
 
   const addr = server.address() as AddressInfo;
-  state.port = addr.port;
   state.url = `http://127.0.0.1:${addr.port}`;
   state.close = () =>
     new Promise<void>((resolveClose) => {

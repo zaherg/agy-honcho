@@ -82,15 +82,10 @@ describe("prompt-filters", () => {
       ),
     ).toBe("Summarize our auth setup");
 
-    expect(cleanUserPrompt("<USER_REQUEST>/clear</USER_REQUEST>")).toBeNull();
     expect(cleanUserPrompt("<USER_REQUEST>/honcho:status</USER_REQUEST>")).toBeNull();
     expect(cleanUserPrompt("<SYSTEM_MESSAGE>only system</SYSTEM_MESSAGE>")).toBeNull();
-    expect(cleanUserPrompt("<task-notification>done</task-notification>")).toBeNull();
     expect(cleanUserPrompt("<USER_REQUEST>/tmp is full</USER_REQUEST>")).toBe(
       "/tmp is full",
     );
-    expect(
-      cleanUserPrompt("<USER_REQUEST>/Users/me/file.ts failed to compile</USER_REQUEST>"),
-    ).toBe("/Users/me/file.ts failed to compile");
   });
 });

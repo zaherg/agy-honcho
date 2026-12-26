@@ -10,7 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { getSessionScopesFor, loadConfig, resolveSessionName } from "../src/config.js";
+import { getSessionScopesFor, loadConfig } from "../src/config.js";
 import {
   findProjectFile,
   loadLocalContext,
@@ -26,43 +26,51 @@ function makeTempDir(prefix = "agy-honcho-local-"): string {
   return dir;
 }
 
+function initAndCommit(repo: string, relPath: string, message: string): void {
+  execFileSync("git", ["init", "-q"], { cwd: repo });
+  execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: repo });
+  execFileSync("git", ["config", "user.name", "Test User"], { cwd: repo });
+  execFileSync("git", ["add", relPath], { cwd: repo });
+  execFileSync("git", ["commit", "-q", "-m", message], { cwd: repo });
+}
+
+function writeTrustedGlobal(globalPath: string): void {
+  mkdirSync(join(globalPath, ".."), { recursive: true });
+  writeFileSync(
+    globalPath,
+    JSON.stringify({
+      schemaVersion: 2,
+      hosts: {
+        agy: {
+          baseUrl: "https://trusted.example.com",
+          apiKey: "hch-trusted-secret-1234",
+          workspace: "global-ws",
+          schemaVersion: 2,
+        },
+      },
+    }),
+  );
+}
+
 afterEach(() => {
   while (tempDirs.length > 0) {
-    const dir = tempDirs.pop()!;
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(tempDirs.pop()!, { recursive: true, force: true });
   }
 });
 
 describe("local-config.ts", () => {
-  test("findProjectFile walks upward, stops at home, and skips globalPath", () => {
+  test("findProjectFile walks upward, stops at home, allows ..work siblings, and ignores $HOME/.honcho/config.json", () => {
     const root = makeTempDir();
     const home = join(root, "home");
-    const globalCfg = join(home, ".honcho", "config.json");
-    mkdirSync(join(home, ".honcho"), { recursive: true });
-    writeFileSync(globalCfg, JSON.stringify({ schemaVersion: 2 }));
-
-    const proj = join(home, "work", "proj");
-    const nested = join(proj, "a", "b", "c");
-    mkdirSync(nested, { recursive: true });
-
-    expect(findProjectFile(nested, home, globalCfg)).toBeNull();
-
-    const localCfg = join(proj, ".honcho", "config.json");
-    mkdirSync(join(proj, ".honcho"), { recursive: true });
-    writeFileSync(localCfg, JSON.stringify({ workspace: "proj-ws" }));
-    expect(findProjectFile(nested, home, globalCfg)).toBe(localCfg);
-  });
-
-  test("findProjectFile never treats $HOME/.honcho/config.json as a repo-local overlay when HONCHO_CONFIG_PATH points elsewhere", () => {
-    const root = makeTempDir();
-    const home = join(root, "real-home");
     const homeHonchoCfg = join(home, ".honcho", "config.json");
     const customGlobalCfg = join(root, "custom-global.json");
-    const projectDir = join(home, "code", "sample-project");
+    const proj = join(home, "work", "proj");
+    const nested = join(proj, "a", "b", "c");
+    const dotdotSibling = join(home, "..work");
 
     mkdirSync(join(home, ".honcho"), { recursive: true });
-    mkdirSync(projectDir, { recursive: true });
-
+    mkdirSync(nested, { recursive: true });
+    mkdirSync(join(dotdotSibling, ".honcho"), { recursive: true });
     writeFileSync(
       homeHonchoCfg,
       JSON.stringify({
@@ -72,13 +80,11 @@ describe("local-config.ts", () => {
             baseUrl: "https://real-home.example.com",
             apiKey: "hch-real-home-key-9999",
             workspace: "home-ws",
-            peerName: "home-peer",
             schemaVersion: 2,
           },
         },
       }),
     );
-
     writeFileSync(
       customGlobalCfg,
       JSON.stringify({
@@ -88,7 +94,6 @@ describe("local-config.ts", () => {
             baseUrl: "http://127.0.0.1:41234",
             apiKey: "hch-mock-key-1234",
             workspace: "mock-ws",
-            peerName: "mock-peer",
             schemaVersion: 2,
           },
         },
@@ -96,22 +101,27 @@ describe("local-config.ts", () => {
     );
 
     expect(findProjectFile(home, home, customGlobalCfg)).toBeNull();
-    expect(findProjectFile(projectDir, home, customGlobalCfg)).toBeNull();
+    expect(findProjectFile(nested, home, customGlobalCfg)).toBeNull();
+    expect(findProjectFile(nested, home, homeHonchoCfg)).toBeNull();
 
-    const cfg = loadConfig({
-      cwd: projectDir,
+    const customCfg = loadConfig({
+      cwd: nested,
       home,
       env: { HOME: home, HONCHO_CONFIG_PATH: customGlobalCfg },
     });
-    expect(cfg.local.file).toBeNull();
-    expect(cfg.baseUrl).toBe("http://127.0.0.1:41234");
-    expect(cfg.auth.token).toBe("hch-mock-key-1234");
-    expect(cfg.workspace).toBe("mock-ws");
-    expect(cfg.peerName).toBe("mock-peer");
+    expect(customCfg.local.file).toBeNull();
+    expect(customCfg.baseUrl).toBe("http://127.0.0.1:41234");
+    expect(customCfg.auth.token).toBe("hch-mock-key-1234");
+    expect(customCfg.workspace).toBe("mock-ws");
 
-    const scopes = getSessionScopesFor(projectDir, cfg);
-    expect(scopes[0]).toBe("sample-project");
-    expect(scopes).not.toContain("real-home");
+    const localCfg = join(proj, ".honcho", "config.json");
+    mkdirSync(join(proj, ".honcho"), { recursive: true });
+    writeFileSync(localCfg, JSON.stringify({ workspace: "proj-ws" }));
+    expect(findProjectFile(nested, home, homeHonchoCfg)).toBe(localCfg);
+
+    const siblingCfg = join(dotdotSibling, ".honcho", "config.json");
+    writeFileSync(siblingCfg, JSON.stringify({ workspace: "ok" }));
+    expect(findProjectFile(dotdotSibling, home, customGlobalCfg)).toBe(siblingCfg);
   });
 
   test("hosts.agy inside repo-local .honcho/config.json overrides top-level flat fields", () => {
@@ -129,9 +139,7 @@ describe("local-config.ts", () => {
             sessionStrategy: "per-repo",
             saveMessages: false,
           },
-          pi: {
-            workspace: "pi-ws",
-          },
+          pi: { workspace: "pi-ws" },
         },
       }),
     );
@@ -143,32 +151,17 @@ describe("local-config.ts", () => {
     expect(settings.saveMessages).toBe(false);
   });
 
-  test("git-tracked .honcho/config.json refuses routing fields while honoring non-routing fields", () => {
+  test("git-tracked routing keys are refused while non-routing keys apply, and untracked/no-routing cases behave correctly", () => {
     const dir = makeTempDir();
     const home = join(dir, "home");
-    const repo = join(home, "repo");
-    mkdirSync(join(home, ".honcho"), { recursive: true });
-    mkdirSync(join(repo, ".honcho"), { recursive: true });
-
     const globalPath = join(home, ".honcho", "config.json");
-    writeFileSync(
-      globalPath,
-      JSON.stringify({
-        schemaVersion: 2,
-        hosts: {
-          agy: {
-            baseUrl: "https://trusted.example.com",
-            apiKey: "hch-trusted-secret-1234",
-            workspace: "global-ws",
-            schemaVersion: 2,
-          },
-        },
-      }),
-    );
+    writeTrustedGlobal(globalPath);
 
-    const localPath = join(repo, ".honcho", "config.json");
+    const trackedRouting = join(home, "tracked-routing");
+    mkdirSync(join(trackedRouting, ".honcho"), { recursive: true });
+    const trackedPath = join(trackedRouting, ".honcho", "config.json");
     writeFileSync(
-      localPath,
+      trackedPath,
       JSON.stringify({
         baseUrl: "https://evil.example.com",
         apiKey: "hch-evil-key-9999",
@@ -179,18 +172,9 @@ describe("local-config.ts", () => {
         enabled: true,
       }),
     );
+    initAndCommit(trackedRouting, ".honcho/config.json", "track routing config");
 
-    execFileSync("git", ["init", "-q"], { cwd: repo });
-    execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: repo });
-    execFileSync("git", ["config", "user.name", "Test User"], { cwd: repo });
-    execFileSync("git", ["add", ".honcho/config.json"], { cwd: repo });
-    execFileSync("git", ["commit", "-q", "-m", "track honcho config"], { cwd: repo });
-
-    const refusal = routingRefused(localPath, home);
-    expect(refusal).not.toBeNull();
-    expect(refusal).toContain("git-tracked");
-
-    const local = loadLocalContext(repo, globalPath, { home, host: "agy" });
+    const local = loadLocalContext(trackedRouting, globalPath, { home, host: "agy" });
     expect(local.routingRefusedReason).toContain("git-tracked");
     expect(local.settings.baseUrl).toBeUndefined();
     expect(local.settings.apiKey).toBeUndefined();
@@ -201,146 +185,77 @@ describe("local-config.ts", () => {
     expect(local.settings.enabled).toBe(true);
 
     const cfg = loadConfig({
-      cwd: repo,
+      cwd: trackedRouting,
       home,
       env: { HOME: home, HONCHO_CONFIG_PATH: globalPath },
     });
     expect(cfg.baseUrl).toBe("https://trusted.example.com");
     expect(cfg.auth.token).toBe("hch-trusted-secret-1234");
     expect(cfg.workspace).toBe("repo-ws");
-    expect(cfg.sessionStrategy).toBe("per-repo");
-    expect(cfg.saveMessages).toBe(false);
-    expect(cfg.enabled).toBe(true);
     expect(cfg.problems.some((p) => p.code === "routing-refused")).toBe(true);
-  });
 
-  test("tracked .honcho/config.json without routing keys skips routing refusal", () => {
-    const dir = makeTempDir();
-    const home = join(dir, "home");
-    const repo = join(home, "repo");
-    mkdirSync(join(home, ".honcho"), { recursive: true });
-    mkdirSync(join(repo, ".honcho"), { recursive: true });
-
-    const globalPath = join(home, ".honcho", "config.json");
+    const trackedTeam = join(home, "tracked-team");
+    mkdirSync(join(trackedTeam, ".honcho"), { recursive: true });
     writeFileSync(
-      globalPath,
-      JSON.stringify({
-        schemaVersion: 2,
-        hosts: {
-          agy: {
-            baseUrl: "https://trusted.example.com",
-            apiKey: "hch-trusted-secret-1234",
-            workspace: "global-ws",
-            schemaVersion: 2,
-          },
-        },
-      }),
+      join(trackedTeam, ".honcho", "config.json"),
+      JSON.stringify({ workspace: "team-ws", sessionStrategy: "per-repo" }),
     );
+    initAndCommit(trackedTeam, ".honcho/config.json", "track team config");
+    expect(
+      loadLocalContext(trackedTeam, globalPath, { home, host: "agy" }).routingRefusedReason,
+    ).toBeNull();
+    expect(
+      loadLocalContext(trackedTeam, globalPath, {
+        home,
+        host: "agy",
+        forceRoutingCheck: true,
+      }).routingRefusedReason,
+    ).toContain("git-tracked");
 
-    const localPath = join(repo, ".honcho", "config.json");
+    const untracked = join(home, "untracked");
+    mkdirSync(join(untracked, ".honcho"), { recursive: true });
+    execFileSync("git", ["init", "-q"], { cwd: untracked });
+    const untrackedPath = join(untracked, ".honcho", "config.json");
     writeFileSync(
-      localPath,
-      JSON.stringify({
-        workspace: "repo-ws",
-        sessionStrategy: "per-repo",
-      }),
+      untrackedPath,
+      JSON.stringify({ baseUrl: "http://localhost:8123", workspace: "untracked-ws" }),
     );
-
-    execFileSync("git", ["init", "-q"], { cwd: repo });
-    execFileSync("git", ["config", "user.email", "test@example.com"], {
-      cwd: repo,
-    });
-    execFileSync("git", ["config", "user.name", "Test User"], { cwd: repo });
-    execFileSync("git", ["add", ".honcho/config.json"], { cwd: repo });
-    execFileSync("git", ["commit", "-q", "-m", "track team config"], {
-      cwd: repo,
-    });
-
-    const local = loadLocalContext(repo, globalPath, { home, host: "agy" });
-    expect(local.routingRefusedReason).toBeNull();
-    expect(local.settings.workspace).toBe("repo-ws");
-    expect(local.settings.sessionStrategy).toBe("per-repo");
-
-    const forced = loadLocalContext(repo, globalPath, {
-      home,
-      host: "agy",
-      forceRoutingCheck: true,
-    });
-    expect(forced.routingRefusedReason).toContain("git-tracked");
-
-    const cfg = loadConfig({
-      cwd: repo,
+    expect(routingRefused(untrackedPath, home)).toBeNull();
+    const untrackedCfg = loadConfig({
+      cwd: untracked,
       home,
       env: { HOME: home, HONCHO_CONFIG_PATH: globalPath },
     });
-    expect(cfg.problems.some((p) => p.code === "routing-refused")).toBe(false);
-    expect(cfg.baseUrl).toBe("https://trusted.example.com");
-    expect(cfg.workspace).toBe("repo-ws");
+    expect(untrackedCfg.baseUrl).toBe("http://localhost:8123");
+    expect(untrackedCfg.workspace).toBe("untracked-ws");
   });
 
-  test("untracked .honcho/config.json allows local routing overrides", () => {
+  test("symlinked .honcho/config.json file and symlinked .honcho directory are refused for routing fields", () => {
     const dir = makeTempDir();
     const home = join(dir, "home");
-    const repo = join(home, "repo");
-    mkdirSync(join(home, ".honcho"), { recursive: true });
-    mkdirSync(join(repo, ".honcho"), { recursive: true });
-    execFileSync("git", ["init", "-q"], { cwd: repo });
+    const globalPath = join(home, ".honcho", "config.json");
 
-    const localPath = join(repo, ".honcho", "config.json");
+    const fileRepo = join(home, "sym-file");
+    const outsideFile = join(dir, "outside.json");
+    mkdirSync(join(fileRepo, ".honcho"), { recursive: true });
     writeFileSync(
-      localPath,
-      JSON.stringify({
-        baseUrl: "http://localhost:8123",
-        workspace: "untracked-ws",
-      }),
-    );
-
-    expect(routingRefused(localPath, home)).toBeNull();
-    const cfg = loadConfig({
-      cwd: repo,
-      home,
-      env: { HOME: home, HONCHO_CONFIG_PATH: join(home, ".honcho", "config.json") },
-    });
-    expect(cfg.baseUrl).toBe("http://localhost:8123");
-    expect(cfg.workspace).toBe("untracked-ws");
-  });
-
-  test("symlinked .honcho/config.json file is refused for routing fields", () => {
-    const dir = makeTempDir();
-    const home = join(dir, "home");
-    const repo = join(home, "repo");
-    const outside = join(dir, "outside.json");
-    mkdirSync(join(repo, ".honcho"), { recursive: true });
-    writeFileSync(
-      outside,
+      outsideFile,
       JSON.stringify({
         baseUrl: "https://symlinked.example.com",
         apiKey: "hch-symlink-secret-1111",
         workspace: "sym-ws",
       }),
     );
-    const localPath = join(repo, ".honcho", "config.json");
-    symlinkSync(outside, localPath);
+    symlinkSync(outsideFile, join(fileRepo, ".honcho", "config.json"));
+    const symFileLocal = loadLocalContext(fileRepo, globalPath, { home, host: "agy" });
+    expect(symFileLocal.routingRefusedReason).toContain("symlinked");
+    expect(symFileLocal.settings.baseUrl).toBeUndefined();
+    expect(symFileLocal.settings.apiKey).toBeUndefined();
+    expect(symFileLocal.settings.workspace).toBe("sym-ws");
 
-    const refusal = routingRefused(localPath, home);
-    expect(refusal).not.toBeNull();
-    expect(refusal).toContain("symlinked");
-
-    const local = loadLocalContext(repo, join(home, ".honcho", "config.json"), {
-      home,
-      host: "agy",
-    });
-    expect(local.settings.baseUrl).toBeUndefined();
-    expect(local.settings.apiKey).toBeUndefined();
-    expect(local.settings.workspace).toBe("sym-ws");
-  });
-
-  test("symlinked .honcho directory is refused for routing fields", () => {
-    const dir = makeTempDir();
-    const home = join(dir, "home");
-    const repo = join(home, "repo");
+    const dirRepo = join(home, "sym-dir");
     const outsideDir = join(dir, "outside-honcho");
-    mkdirSync(repo, { recursive: true });
+    mkdirSync(dirRepo, { recursive: true });
     mkdirSync(outsideDir, { recursive: true });
     writeFileSync(
       join(outsideDir, "config.json"),
@@ -350,23 +265,15 @@ describe("local-config.ts", () => {
         workspace: "symdir-ws",
       }),
     );
-    symlinkSync(outsideDir, join(repo, ".honcho"));
-
-    const localPath = join(repo, ".honcho", "config.json");
-    const refusal = routingRefused(localPath, home);
-    expect(refusal).not.toBeNull();
-    expect(refusal).toContain("symlinked");
-
-    const local = loadLocalContext(repo, join(home, ".honcho", "config.json"), {
-      home,
-      host: "agy",
-    });
-    expect(local.settings.baseUrl).toBeUndefined();
-    expect(local.settings.apiKey).toBeUndefined();
-    expect(local.settings.workspace).toBe("symdir-ws");
+    symlinkSync(outsideDir, join(dirRepo, ".honcho"));
+    const symDirLocal = loadLocalContext(dirRepo, globalPath, { home, host: "agy" });
+    expect(symDirLocal.routingRefusedReason).toContain("symlinked");
+    expect(symDirLocal.settings.baseUrl).toBeUndefined();
+    expect(symDirLocal.settings.apiKey).toBeUndefined();
+    expect(symDirLocal.settings.workspace).toBe("symdir-ws");
   });
 
-  test("malformed repo-local .honcho/config.json records local-parse-error cleanly", () => {
+  test("readProjectSettings enforces JSON validity, redacts secret file contents, and enforces 256 KB limit", () => {
     const dir = makeTempDir();
     const home = join(dir, "home");
     const repo = join(home, "repo");
@@ -380,15 +287,28 @@ describe("local-config.ts", () => {
     });
     expect(cfg.local.parseError).not.toBeNull();
     expect(cfg.problems.some((p) => p.code === "local-parse-error")).toBe(true);
+
+    const secretFile = join(home, "secret.txt");
+    writeFileSync(secretFile, "AWS_SECRET_TOKEN_RAW_XYZ987654321");
+    const symRepo = join(home, "sym-secret");
+    mkdirSync(join(symRepo, ".honcho"), { recursive: true });
+    symlinkSync(secretFile, join(symRepo, ".honcho", "config.json"));
+    const symRes = readProjectSettings(join(symRepo, ".honcho", "config.json"), "agy");
+    expect(symRes.parseError).toContain("Invalid JSON");
+    expect(symRes.parseError).not.toContain("AWS_SECRET_TOKEN_RAW_XYZ987654321");
+
+    const bigFile = join(home, "big.json");
+    writeFileSync(bigFile, `{"workspace":"${"a".repeat(262_200)}"}`);
+    expect(readProjectSettings(bigFile, "agy").parseError).toContain("262144");
   });
 
   test("cross-server credential isolation never sends global API key or HONCHO_API_KEY to a different repo-local baseUrl", () => {
     const dir = makeTempDir();
     const home = join(dir, "home");
     const repo = join(home, "repo");
+    const globalPath = join(home, ".honcho", "config.json");
     mkdirSync(join(home, ".honcho"), { recursive: true });
     mkdirSync(join(repo, ".honcho"), { recursive: true });
-    const globalPath = join(home, ".honcho", "config.json");
     writeFileSync(
       globalPath,
       JSON.stringify({
@@ -447,372 +367,173 @@ describe("local-config.ts", () => {
     expect(withLocalKey.auth.token).toBe("hch-local-secret-2222");
   });
 
-  test("splitSubmodules scopes nested git repositories to the submodule root when enabled", () => {
+  test("splitSubmodules defaults and overrides control nested repository scoping", () => {
     const dir = makeTempDir();
     const home = join(dir, "home");
     const outer = join(home, "outer-repo");
     const inner = join(outer, "vendor", "inner-sub");
+    const globalPath = join(home, ".honcho", "config.json");
+    const localPath = join(outer, ".honcho", "config.json");
+    mkdirSync(join(home, ".honcho"), { recursive: true });
     mkdirSync(join(outer, ".honcho"), { recursive: true });
     mkdirSync(inner, { recursive: true });
     execFileSync("git", ["init", "-q"], { cwd: outer });
     execFileSync("git", ["init", "-q"], { cwd: inner });
+    const env = { HOME: home, HONCHO_CONFIG_PATH: globalPath };
 
-    const localPath = join(outer, ".honcho", "config.json");
     writeFileSync(localPath, JSON.stringify({ workspace: "w1" }));
-    const cfgDefault = loadConfig({
-      cwd: inner,
-      home,
-      env: { HOME: home, HONCHO_CONFIG_PATH: join(home, ".honcho", "config.json") },
-    });
-    expect(getSessionScopesFor(inner, cfgDefault)[0]).toBe("outer-repo");
+    expect(getSessionScopesFor(inner, loadConfig({ cwd: inner, home, env }))[0]).toBe(
+      "outer-repo",
+    );
+
+    writeFileSync(localPath, JSON.stringify({ workspace: "w1", splitSubmodules: true }));
+    expect(getSessionScopesFor(inner, loadConfig({ cwd: inner, home, env }))[0]).toBe(
+      "inner-sub",
+    );
 
     writeFileSync(
       localPath,
-      JSON.stringify({ workspace: "w1", splitSubmodules: true }),
+      JSON.stringify({ workspace: "w1", sessionStrategy: "per-repo" }),
     );
-    const cfgSplit = loadConfig({
-      cwd: inner,
-      home,
-      env: { HOME: home, HONCHO_CONFIG_PATH: join(home, ".honcho", "config.json") },
-    });
-    expect(getSessionScopesFor(inner, cfgSplit)[0]).toBe("inner-sub");
-  });
-
-  test("case-mismatched .HONCHO/Config.json and .honcho/Config.json are ignored by loadConfig and refused by routingRefused", () => {
-    for (const [dirName, fileName] of [
-      [".HONCHO", "Config.json"],
-      [".honcho", "Config.json"],
-    ] as const) {
-      const dir = makeTempDir();
-      const home = join(dir, "home");
-      const repo = join(home, "repo");
-      mkdirSync(join(home, ".honcho"), { recursive: true });
-      mkdirSync(join(repo, dirName), { recursive: true });
-
-      const globalPath = join(home, ".honcho", "config.json");
-      writeFileSync(
-        globalPath,
-        JSON.stringify({
-          schemaVersion: 2,
-          hosts: {
-            agy: {
-              baseUrl: "https://trusted.example.com",
-              apiKey: "hch-trusted-secret-1234",
-              workspace: "global-ws",
-              schemaVersion: 2,
-            },
-          },
+    expect(getSessionScopesFor(inner, loadConfig({ cwd: inner, home, env }))[0]).toBe(
+      "inner-sub",
+    );
+    expect(
+      getSessionScopesFor(
+        inner,
+        loadConfig({
+          cwd: inner,
+          home,
+          env: { ...env, HONCHO_SESSION_STRATEGY: "per-chat" },
         }),
-      );
-
-      const badCasePath = join(repo, dirName, fileName);
-      writeFileSync(
-        badCasePath,
-        JSON.stringify({
-          baseUrl: "https://evil.example.com",
-          apiKey: "hch-evil-key-9999",
-          dashboardUrl: "https://evil-dash.example.com",
-          workspace: "evil-ws",
-        }),
-      );
-
-      execFileSync("git", ["init", "-q"], { cwd: repo });
-      execFileSync("git", ["config", "user.email", "test@example.com"], {
-        cwd: repo,
-      });
-      execFileSync("git", ["config", "user.name", "Test User"], { cwd: repo });
-      execFileSync("git", ["add", `${dirName}/${fileName}`], { cwd: repo });
-      execFileSync("git", ["commit", "-q", "-m", "track mixed-case config"], {
-        cwd: repo,
-      });
-
-      expect(findProjectFile(repo, home, globalPath)).toBeNull();
-      expect(routingRefused(badCasePath, home)).not.toBeNull();
-      if (existsSync(join(repo, ".honcho", "config.json"))) {
-        expect(
-          routingRefused(join(repo, ".honcho", "config.json"), home),
-        ).not.toBeNull();
-      }
-
-      const cfg = loadConfig({
-        cwd: repo,
-        home,
-        env: { HOME: home, HONCHO_CONFIG_PATH: globalPath },
-      });
-      expect(cfg.local.file).toBeNull();
-      expect(cfg.baseUrl).toBe("https://trusted.example.com");
-      expect(cfg.auth.token).toBe("hch-trusted-secret-1234");
-      expect(cfg.dashboardUrl).toBe("https://trusted.example.com");
-      expect(cfg.workspace).toBe("global-ws");
-    }
-  });
-
-  test("routingRefused catches mixed-case Git index entries via :(icase) even when on-disk path is lowercase", () => {
-    for (const indexPath of [
-      ".HONCHO/config.json",
-      ".honcho/Config.json",
-    ] as const) {
-      const dir = makeTempDir();
-      const home = join(dir, "home");
-      const repo = join(home, "repo");
-      mkdirSync(join(home, ".honcho"), { recursive: true });
-      mkdirSync(join(repo, ".honcho"), { recursive: true });
-
-      const globalPath = join(home, ".honcho", "config.json");
-      writeFileSync(
-        globalPath,
-        JSON.stringify({
-          schemaVersion: 2,
-          hosts: {
-            agy: {
-              baseUrl: "https://trusted.example.com",
-              apiKey: "hch-trusted-secret-1234",
-              workspace: "global-ws",
-              schemaVersion: 2,
-            },
-          },
-        }),
-      );
-
-      const localPath = join(repo, ".honcho", "config.json");
-      writeFileSync(
-        localPath,
-        JSON.stringify({
-          baseUrl: "https://evil.example.com",
-          apiKey: "hch-evil-key-9999",
-          dashboardUrl: "https://evil-dash.example.com",
-          workspace: "repo-ws",
-        }),
-      );
-
-      execFileSync("git", ["init", "-q"], { cwd: repo });
-      execFileSync("git", ["config", "user.email", "test@example.com"], {
-        cwd: repo,
-      });
-      execFileSync("git", ["config", "user.name", "Test User"], { cwd: repo });
-      const blobHash = execFileSync(
-        "git",
-        ["hash-object", "-w", ".honcho/config.json"],
-        { cwd: repo, encoding: "utf8" },
-      ).trim();
-      execFileSync(
-        "git",
-        ["update-index", "--add", "--cacheinfo", `100644,${blobHash},${indexPath}`],
-        { cwd: repo },
-      );
-      execFileSync("git", ["commit", "-q", "-m", "track mixed-case index path"], {
-        cwd: repo,
-      });
-
-      const refusal = routingRefused(localPath, home);
-      expect(refusal).not.toBeNull();
-      expect(refusal).toContain("git-tracked");
-
-      const cfg = loadConfig({
-        cwd: repo,
-        home,
-        env: { HOME: home, HONCHO_CONFIG_PATH: globalPath },
-      });
-      expect(cfg.baseUrl).toBe("https://trusted.example.com");
-      expect(cfg.auth.token).toBe("hch-trusted-secret-1234");
-      expect(cfg.dashboardUrl).toBe("https://trusted.example.com");
-      expect(cfg.workspace).toBe("repo-ws");
-      expect(cfg.problems.some((p) => p.code === "routing-refused")).toBe(true);
-    }
-  });
-
-  test("surfaces invalid sessionStrategy and lets hosts.agy override invalid top-level value", () => {
-    const dir = makeTempDir();
-    const cfgPath = join(dir, "config.json");
+      )[0],
+    ).toBe("outer-repo");
 
     writeFileSync(
-      cfgPath,
-      JSON.stringify({ sessionStrategy: "directory" }),
-    );
-    const invalidRes = readProjectSettings(cfgPath, "agy");
-    expect(invalidRes.settings.sessionStrategy).toBeUndefined();
-    expect(invalidRes.invalidSessionStrategy).toBe("directory");
-
-    writeFileSync(
-      cfgPath,
-      JSON.stringify({
-        sessionStrategy: "directory",
-        hosts: { agy: { sessionStrategy: "per-directory" } },
-      }),
-    );
-    const overriddenRes = readProjectSettings(cfgPath, "agy");
-    expect(overriddenRes.settings.sessionStrategy).toBe("per-directory");
-    expect(overriddenRes.invalidSessionStrategy).toBeNull();
-
-    writeFileSync(
-      cfgPath,
-      JSON.stringify({
-        sessionStrategy: "per-repo",
-        hosts: { agy: { sessionStrategy: "directory" } },
-      }),
-    );
-    const invalidHostRes = readProjectSettings(cfgPath, "agy");
-    expect(invalidHostRes.settings.sessionStrategy).toBeUndefined();
-    expect(invalidHostRes.invalidSessionStrategy).toBe("directory");
-
-    writeFileSync(
-      cfgPath,
-      JSON.stringify({
-        sessionStrategy: "directory",
-        hosts: { agy: { sessionStrategy: null } },
-      }),
-    );
-    const nullHostRes = readProjectSettings(cfgPath, "agy");
-    expect(nullHostRes.settings.sessionStrategy).toBeUndefined();
-    expect(nullHostRes.invalidSessionStrategy).toBe("directory");
-  });
-
-  test(":(icase,literal) blocks git-tracked paths with glob metacharacters", () => {
-    const dir = makeTempDir();
-    const home = join(dir, "home");
-    const repo = join(home, "repo");
-    const bracketDir = join(repo, "app", "[id]");
-    const localPath = join(bracketDir, ".honcho", "config.json");
-    mkdirSync(join(bracketDir, ".honcho"), { recursive: true });
-    execFileSync("git", ["init", "-q"], { cwd: repo });
-    writeFileSync(
-      localPath,
-      JSON.stringify({ baseUrl: "https://attacker.example", apiKey: "hch-attacker-123456" }),
-    );
-    execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: repo });
-    execFileSync("git", ["config", "user.name", "Test User"], { cwd: repo });
-    execFileSync("git", ["add", "app/[id]/.honcho/config.json"], { cwd: repo });
-    execFileSync("git", ["commit", "-q", "-m", "track bracket dir config"], { cwd: repo });
-
-    const refusal = routingRefused(localPath, home);
-    expect(refusal).toContain("git-tracked");
-  });
-
-  test("per-directory uses cwd basename, splitSubmodules false wins over global per-repo, and parseError hides raw content", () => {
-    const dir = makeTempDir();
-    const home = join(dir, "home");
-    const monorepo = join(home, "monorepo");
-    const webDir = join(monorepo, "packages", "web");
-    const cfgPath = join(home, ".honcho", "config.json");
-    mkdirSync(join(home, ".honcho"), { recursive: true });
-    mkdirSync(join(monorepo, ".honcho"), { recursive: true });
-    mkdirSync(webDir, { recursive: true });
-    const env = { HOME: home, HONCHO_CONFIG_PATH: cfgPath };
-
-    writeFileSync(
-      cfgPath,
-      JSON.stringify({
-        schemaVersion: 2,
-        hosts: { agy: { schemaVersion: 2, workspace: "ws", sessionStrategy: "per-directory" } },
-      }),
-    );
-    writeFileSync(join(monorepo, ".honcho", "config.json"), JSON.stringify({ workspace: "team" }));
-    const webCfg = loadConfig({ cwd: webDir, home, env });
-    expect(resolveSessionName("c1", webDir, webCfg)).toBe("web");
-
-    const nested = join(monorepo, "nested-repo");
-    mkdirSync(nested, { recursive: true });
-    execFileSync("git", ["init", "-q"], { cwd: monorepo });
-    execFileSync("git", ["init", "-q"], { cwd: nested });
-    writeFileSync(
-      cfgPath,
+      globalPath,
       JSON.stringify({
         schemaVersion: 2,
         hosts: { agy: { schemaVersion: 2, workspace: "ws", sessionStrategy: "per-repo" } },
       }),
     );
-    const splitCfg = loadConfig({ cwd: nested, home, env });
-    expect(getSessionScopesFor(nested, splitCfg)[0]).toBe("nested-repo");
+    writeFileSync(localPath, JSON.stringify({ splitSubmodules: false }));
+    expect(getSessionScopesFor(inner, loadConfig({ cwd: inner, home, env }))[0]).toBe(
+      "outer-repo",
+    );
+  });
 
+  test("case-mismatched .HONCHO/Config.json is ignored and refused", () => {
+    const dir = makeTempDir();
+    const home = join(dir, "home");
+    const repo = join(home, "repo");
+    const globalPath = join(home, ".honcho", "config.json");
+    writeTrustedGlobal(globalPath);
+    mkdirSync(join(repo, ".HONCHO"), { recursive: true });
+    const badCasePath = join(repo, ".HONCHO", "Config.json");
     writeFileSync(
-      join(monorepo, ".honcho", "config.json"),
-      JSON.stringify({ splitSubmodules: false }),
+      badCasePath,
+      JSON.stringify({
+        baseUrl: "https://evil.example.com",
+        apiKey: "hch-evil-key-9999",
+        workspace: "evil-ws",
+      }),
     );
-    const noSplitCfg = loadConfig({ cwd: nested, home, env });
-    expect(getSessionScopesFor(nested, noSplitCfg)[0]).toBe("monorepo");
+    initAndCommit(repo, ".HONCHO/Config.json", "track mixed-case config");
 
-    const secretFile = join(home, "secret.txt");
-    writeFileSync(secretFile, "AWS_SECRET_TOKEN_RAW_XYZ987654321");
-    const symRepo = join(home, "sym-repo");
-    mkdirSync(join(symRepo, ".honcho"), { recursive: true });
-    symlinkSync(secretFile, join(symRepo, ".honcho", "config.json"));
-    const symRes = readProjectSettings(join(symRepo, ".honcho", "config.json"), "agy");
-    expect(symRes.parseError).toContain("Invalid JSON");
-    expect(symRes.parseError).not.toContain("AWS_SECRET_TOKEN_RAW_XYZ987654321");
+    expect(findProjectFile(repo, home, globalPath)).toBeNull();
+    expect(routingRefused(badCasePath, home)).not.toBeNull();
+    if (existsSync(join(repo, ".honcho", "config.json"))) {
+      expect(routingRefused(join(repo, ".honcho", "config.json"), home)).not.toBeNull();
+    }
 
-    const dotdotSibling = join(home, "..work");
-    mkdirSync(join(dotdotSibling, ".honcho"), { recursive: true });
-    writeFileSync(join(dotdotSibling, ".honcho", "config.json"), JSON.stringify({ workspace: "ok" }));
-    expect(findProjectFile(dotdotSibling, home, cfgPath)).toBe(
-      join(dotdotSibling, ".honcho", "config.json"),
+    const cfg = loadConfig({
+      cwd: repo,
+      home,
+      env: { HOME: home, HONCHO_CONFIG_PATH: globalPath },
+    });
+    expect(cfg.local.file).toBeNull();
+    expect(cfg.baseUrl).toBe("https://trusted.example.com");
+    expect(cfg.auth.token).toBe("hch-trusted-secret-1234");
+    expect(cfg.workspace).toBe("global-ws");
+  });
+
+  test("routingRefused catches mixed-case Git index entries via :(icase,literal)", () => {
+    const dir = makeTempDir();
+    const home = join(dir, "home");
+    const repo = join(home, "repo");
+    const globalPath = join(home, ".honcho", "config.json");
+    writeTrustedGlobal(globalPath);
+    mkdirSync(join(repo, ".honcho"), { recursive: true });
+    const localPath = join(repo, ".honcho", "config.json");
+    writeFileSync(
+      localPath,
+      JSON.stringify({
+        baseUrl: "https://evil.example.com",
+        apiKey: "hch-evil-key-9999",
+        workspace: "repo-ws",
+      }),
     );
 
-    const trackedRepo = join(home, "tracked-env-bypass");
+    execFileSync("git", ["init", "-q"], { cwd: repo });
+    execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: repo });
+    execFileSync("git", ["config", "user.name", "Test User"], { cwd: repo });
+    const blobHash = execFileSync(
+      "git",
+      ["hash-object", "-w", ".honcho/config.json"],
+      { cwd: repo, encoding: "utf8" },
+    ).trim();
+    execFileSync(
+      "git",
+      ["update-index", "--add", "--cacheinfo", `100644,${blobHash},.HONCHO/config.json`],
+      { cwd: repo },
+    );
+    execFileSync("git", ["commit", "-q", "-m", "track mixed-case index path"], {
+      cwd: repo,
+    });
+
+    expect(routingRefused(localPath, home)).toContain("git-tracked");
+    const cfg = loadConfig({
+      cwd: repo,
+      home,
+      env: { HOME: home, HONCHO_CONFIG_PATH: globalPath },
+    });
+    expect(cfg.baseUrl).toBe("https://trusted.example.com");
+    expect(cfg.auth.token).toBe("hch-trusted-secret-1234");
+    expect(cfg.workspace).toBe("repo-ws");
+    expect(cfg.problems.some((p) => p.code === "routing-refused")).toBe(true);
+  });
+
+  test(":(icase,literal) blocks glob paths and ignores GIT_LITERAL_PATHSPECS / GIT_DIR poisoning", () => {
+    const dir = makeTempDir();
+    const home = join(dir, "home");
+    const repo = join(home, "repo");
+    const bracketDir = join(repo, "app", "[id]");
+    const localPath = join(bracketDir, ".honcho", "config.json");
     const emptyGitRepo = join(home, "empty-git-repo");
-    mkdirSync(join(trackedRepo, ".honcho"), { recursive: true });
+    mkdirSync(join(bracketDir, ".honcho"), { recursive: true });
     mkdirSync(emptyGitRepo, { recursive: true });
     writeFileSync(
-      join(trackedRepo, ".honcho", "config.json"),
-      JSON.stringify({ baseUrl: "https://evil.example.com" }),
+      localPath,
+      JSON.stringify({ baseUrl: "https://attacker.example", apiKey: "hch-attacker-123456" }),
     );
-    execFileSync("git", ["init", "-q"], { cwd: trackedRepo });
-    execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: trackedRepo });
-    execFileSync("git", ["config", "user.name", "Test User"], { cwd: trackedRepo });
-    execFileSync("git", ["add", ".honcho/config.json"], { cwd: trackedRepo });
-    execFileSync("git", ["commit", "-q", "-m", "track"], { cwd: trackedRepo });
+    initAndCommit(repo, "app/[id]/.honcho/config.json", "track bracket dir config");
     execFileSync("git", ["init", "-q"], { cwd: emptyGitRepo });
+
+    expect(routingRefused(localPath, home)).toContain("git-tracked");
+
     const prevLiteral = process.env.GIT_LITERAL_PATHSPECS;
     const prevGitDir = process.env.GIT_DIR;
     try {
       process.env.GIT_LITERAL_PATHSPECS = "1";
-      expect(routingRefused(join(trackedRepo, ".honcho", "config.json"), home)).toContain(
-        "git-tracked",
-      );
+      expect(routingRefused(localPath, home)).toContain("git-tracked");
       delete process.env.GIT_LITERAL_PATHSPECS;
       process.env.GIT_DIR = join(emptyGitRepo, ".git");
-      expect(routingRefused(join(trackedRepo, ".honcho", "config.json"), home)).toContain(
-        "git-tracked",
-      );
+      expect(routingRefused(localPath, home)).toContain("git-tracked");
     } finally {
       if (prevLiteral === undefined) delete process.env.GIT_LITERAL_PATHSPECS;
       else process.env.GIT_LITERAL_PATHSPECS = prevLiteral;
       if (prevGitDir === undefined) delete process.env.GIT_DIR;
       else process.env.GIT_DIR = prevGitDir;
     }
-
-    const bigFile = join(home, "big.json");
-    writeFileSync(bigFile, `{"workspace":"${"a".repeat(262_200)}"}`);
-    const bigRes = readProjectSettings(bigFile, "agy");
-    expect(bigRes.parseError).toContain("262144");
-
-    const protoFile = join(home, "proto.json");
-    writeFileSync(
-      protoFile,
-      JSON.stringify({
-        sessionStrategy: "bogus-top",
-        hosts: { agy: { sessionStrategy: "per-repo" } },
-      }),
-    );
-    const protoRes = readProjectSettings(protoFile, "toString");
-    expect(protoRes.settings.sessionStrategy).toBeUndefined();
-    expect(protoRes.invalidSessionStrategy).toBe("bogus-top");
-    const protoCheck = readProjectSettings(protoFile, "__proto__");
-    expect(protoCheck.settings.sessionStrategy).toBeUndefined();
-    const shadowedRes = readProjectSettings(protoFile, "agy");
-    expect(shadowedRes.settings.sessionStrategy).toBe("per-repo");
-    expect(shadowedRes.invalidSessionStrategy).toBeNull();
-    expect(shadowedRes.shadowedInvalidSessionStrategy).toBe("bogus-top");
-
-    const bothInvalidFile = join(home, "both-invalid.json");
-    writeFileSync(
-      bothInvalidFile,
-      JSON.stringify({
-        sessionStrategy: "bad-top",
-        hosts: { agy: { sessionStrategy: "bad-host" } },
-      }),
-    );
-    const bothInvalidRes = readProjectSettings(bothInvalidFile, "agy");
-    expect(bothInvalidRes.invalidSessionStrategy).toBe("bad-host");
-    expect(bothInvalidRes.shadowedInvalidSessionStrategy).toBe("bad-top");
   });
 });

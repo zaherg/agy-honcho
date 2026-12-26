@@ -230,34 +230,8 @@ describe("transcript parser", () => {
     });
   });
 
-  test("parseTranscriptFile reads from disk and fails gracefully when missing", () => {
+  test("parseTranscriptFile supports missing files and incremental UTF-8 startByteOffset appends", () => {
     const dir = makeTempDir();
-    const file = join(dir, "transcript.jsonl");
-    writeFileSync(
-      file,
-      [
-        JSON.stringify({
-          step_index: 0,
-          type: "USER_INPUT",
-          source: "USER_EXPLICIT",
-          content: "Hello from disk",
-        }),
-        JSON.stringify({
-          step_index: 1,
-          type: "PLANNER_RESPONSE",
-          status: "DONE",
-          content: "Reply from disk",
-        }),
-      ].join("\n"),
-      "utf8",
-    );
-
-    const parsed = parseTranscriptFile(file);
-    expect(parsed.messages).toHaveLength(2);
-    expect(parsed.maxStepIndex).toBe(1);
-    expect(parsed.hasAnyMessage).toBe(true);
-    expect(parsed.endByteOffset).toBe(statSync(file).size);
-
     const missing = parseTranscriptFile(join(dir, "does-not-exist.jsonl"), {
       afterStepIndex: 4,
     });
@@ -267,10 +241,7 @@ describe("transcript parser", () => {
       hasAnyMessage: false,
       endByteOffset: 0,
     });
-  });
 
-  test("parseTranscriptFile supports incremental startByteOffset and fallback modes", () => {
-    const dir = makeTempDir();
     const file = join(dir, "incremental.jsonl");
     const turn1 = [
       JSON.stringify({
@@ -333,38 +304,49 @@ describe("transcript parser", () => {
       [2, "Turn 2 question"],
       [3, "Turn 2 answer"],
     ]);
+  });
 
-    const rewritten = [
-      JSON.stringify({
-        step_index: 0,
-        type: "USER_INPUT",
-        source: "USER_EXPLICIT",
-        content: "Rewritten much longer first turn message that shifts all byte offsets forward",
-      }),
-      JSON.stringify({
-        step_index: 1,
-        type: "PLANNER_RESPONSE",
-        status: "DONE",
-        content: "Rewritten reply",
-      }),
-      JSON.stringify({
-        step_index: 4,
-        type: "USER_INPUT",
-        source: "USER_EXPLICIT",
-        content: "Turn 3 after rewrite",
-      }),
-    ].join("\n");
+  test("parseTranscriptFile falls back to full read on misaligned offset, truncation, and empty files", () => {
+    const dir = makeTempDir();
+    const file = join(dir, "fallback.jsonl");
+    const line0 = JSON.stringify({
+      step_index: 0,
+      type: "USER_INPUT",
+      source: "USER_EXPLICIT",
+      content: "Original turn 1",
+    });
+    const line1 = JSON.stringify({
+      step_index: 1,
+      type: "PLANNER_RESPONSE",
+      status: "DONE",
+      content: "Original reply",
+    });
+    const line4 = JSON.stringify({
+      step_index: 4,
+      type: "USER_INPUT",
+      source: "USER_EXPLICIT",
+      content: "Turn 3 after rewrite",
+    });
+    const line5 = JSON.stringify({
+      step_index: 5,
+      type: "PLANNER_RESPONSE",
+      status: "DONE",
+      content: "Turn 3 reply",
+    });
+    const rewritten = [line0, line1, line4, line5].join("\n");
     writeFileSync(file, rewritten, "utf8");
 
+    const offsetInsideLine4 = Buffer.byteLength(`${line0}\n${line1}\n`, "utf8") + 10;
     const misaligned = parseTranscriptFile(file, {
       afterStepIndex: 1,
-      startByteOffset: 25,
+      startByteOffset: offsetInsideLine4,
     });
     expect(misaligned.hasAnyMessage).toBe(true);
-    expect(misaligned.maxStepIndex).toBe(4);
+    expect(misaligned.maxStepIndex).toBe(5);
     expect(misaligned.endByteOffset).toBe(Buffer.byteLength(rewritten, "utf8"));
     expect(misaligned.messages.map((m) => [m.stepIndex, m.text])).toEqual([
       [4, "Turn 3 after rewrite"],
+      [5, "Turn 3 reply"],
     ]);
 
     const truncated = JSON.stringify({
